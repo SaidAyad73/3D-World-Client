@@ -36,6 +36,11 @@ export class Service {
         ...(json ? { "Content-Type": "application/json" } : {}),
       },
       body: json ? JSON.stringify(body) : (body as FormData | undefined),
+    }).catch((cause: unknown) => {
+      throw new Error(
+        `${method} ${path} failed. Check the server URL, connection and timeout. ${String(cause)}`,
+        { cause },
+      );
     });
     if (!response.ok)
       throw Error(response.status + " " + (await response.text()));
