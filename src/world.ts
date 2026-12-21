@@ -1,0 +1,248 @@
+import * as T from 'three'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import R from '@dimforge/rapier3d-compat'
+import type { Scene } from './types'
+import { createAvatar } from './avatar'
+
+type Prop = Scene['objects'][number]
+type Item = { prop: Prop; mesh: T.Object3D; body: R.RigidBody }
+const vector = (v: R.Vector) => new T.Vector3(v.x, v.y, v.z)
+
+function releaseScene(scene: T.Scene) {
+  const materials = new Set<T.Material>()
+  scene.traverse(node => {
+    if (node instanceof T.Mesh) {
+      node.geometry.dispose()
+      for (const m of [node.material].flat()) materials.add(m)
+    }
+    if (node instanceof T.DirectionalLight) node.shadow.dispose()
+  })
+  for (const m of materials) {
+    for (const value of Object.values(m)) {
+      if (value instanceof T.Texture) {
+        if (typeof ImageBitmap !== 'undefined' && value.image instanceof ImageBitmap) value.image.close()
+        value.dispose()
+      }
+    }
+    m.dispose()
+  }
+}
+
+export async function play(canvas: HTMLCanvasElement, scene: Scene,
+                           files: Record<string, Uint8Array>, status: (text: string) => void) {
+  await R.init()
+  // Express movement and gravity relative to the room. Never rescale the scan.
+  const wall = scene.objects.find(o => o.id.startsWith('shell-wall'))
+  const unit = wall ? wall.size[1] / 2.8 : 1
+  const world = new R.World({ x: 0, y: -9.81 * unit, z: 0 })
+  world.lengthUnit = unit
+  const view = new T.Scene()
+  view.background = new T.Color('#d7e4e8')
+  const camera = new T.PerspectiveCamera(64, 1, 0.025 * unit, 200 * unit)
+  const renderer = new T.WebGLRenderer({ canvas, antialias: true })
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = T.PCFShadowMap
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+  const light = new T.DirectionalLight(0xffefd5, 2.1)
+  const center = scene.objects.find(o => o.id === 'shell-floor')?.position ?? scene.spawn
+  light.target.position.set(...center)
+  light.position.set(4, 8, 3).multiplyScalar(unit).add(light.target.position)
+  light.castShadow = true
+  const extent = 7 * unit
+  Object.assign(light.shadow.camera, {
+    left: -extent, right: extent, bottom: -extent, top: extent,
+    near: 0.01 * unit, far: 25 * unit,
+  })
+  light.shadow.camera.updateProjectionMatrix()
+  light.shadow.mapSize.set(1536, 1536)
+  light.shadow.normalBias = 0.008 * unit
+  view.add(light, light.target, new T.HemisphereLight(0xfcfdff, 0xc9c1b6, 1.85))
+
+  const items = new Map<number, Item>()
+  const manager = new T.LoadingManager().setURLModifier(url => {
+    if (!url.startsWith('blob:') && !url.startsWith('data:')) throw Error('External GLB resources are disabled')
+    return url
+  })
+  const loader = new GLTFLoader(manager)
+  try {
+    for (const prop of scene.objects) {
+      let mesh: T.Object3D
+      if (prop.asset) {
+        const data = files[prop.asset]
+        if (!data) throw Error('Missing mesh: ' + prop.asset)
+        mesh = (await loader.parseAsync(data.slice().buffer, '')).scene
+      } else {
+        mesh = new T.Mesh(new T.BoxGeometry(...prop.size),
+          new T.MeshStandardMaterial({ color: prop.color, roughness: 0.8 }))
+      }
+      mesh.traverse(node => {
+        if (node instanceof T.Mesh) {
+          node.castShadow = !prop.id.startsWith('shell-')
+          node.receiveShadow = true
+        }
+      })
+      view.add(mesh)
+      const p = prop.physics
+      const moving = p.body_type === 'dynamic'
+      const desc = moving ? R.RigidBodyDesc.dynamic().setCcdEnabled(true) : R.RigidBodyDesc.fixed()
+      const rotation = new T.Quaternion(...prop.rotation).normalize()
+      const body = world.createRigidBody(desc.setTranslation(...prop.position).setRotation(rotation))
+      const half = new T.Vector3(...prop.size).multiplyScalar(0.5)
+      const collider = R.ColliderDesc.cuboid(half.x, half.y, half.z)
+        .setRestitution(p.restitution).setFriction(p.friction)
+      if (moving) collider.setMass(p.mass_kg)
+      world.createCollider(collider, body)
+      items.set(body.handle, { body, mesh, prop })
+    }
+  } catch (error) {
+    releaseScene(view)
+    renderer.dispose()
+    world.free()
+    throw error
+  }
+
+  const avatar = createAvatar()
+  avatar.root.scale.setScalar(unit)
+  view.add(avatar.root)
+  const start = new T.Vector3(...scene.spawn)
+  const player = world.createRigidBody(R.RigidBodyDesc.dynamic().lockRotations().setCcdEnabled(true)
+    .setTranslation(start.x, start.y + 0.86 * unit, start.z))
+  world.createCollider(R.ColliderDesc.capsule(0.57 * unit, 0.28 * unit)
+    .setMass(75).setFriction(0), player)
+  const keys = new Set<string>()
+  let yaw = 0, pitch = -0.22, held: Item | undefined, target: Item | undefined
+  const aim = new T.Vector3()
+  const shoulder = new T.Vector3()
+  function cast(origin: T.Vector3, direction: T.Vector3, distance: number) {
+    return world.castRay(new R.Ray(origin, direction), distance, true,
+      undefined, undefined, undefined, player)
+  }
+
+  function findTarget() {
+    const hit = cast(camera.position, aim, 6 * unit)
+    const body = hit?.collider.parent()
+    if (!hit || !body?.isDynamic()) return
+    const point = camera.position.clone().addScaledVector(aim, hit.timeOfImpact)
+    const delta = point.sub(shoulder)
+    const distance = delta.length()
+    if (distance > 1.95 * unit || distance === 0) return
+    const first = cast(shoulder, delta.normalize(), distance + 0.01 * unit)
+    if (first && first.collider.handle === hit.collider.handle) return items.get(body.handle)
+  }
+
+  function step() {
+    const drive = new T.Vector3(Number(keys.has('KeyD')) - Number(keys.has('KeyA')), 0,
+      Number(keys.has('KeyS')) - Number(keys.has('KeyW')))
+    drive.normalize().applyAxisAngle(new T.Vector3(0, 1, 0), yaw)
+      .multiplyScalar(unit * (keys.has('ShiftLeft') ? 4.5 : 2.3))
+    drive.y = player.linvel().y
+    player.setLinvel(drive, true)
+    if (held) {
+      // A damped spring follows the hand target while preserving contacts.
+      const radius = Math.max(...held.prop.size) / 2
+      const anchor = vector(player.translation()).add(new T.Vector3(0, 0.46 * unit, 0))
+        .addScaledVector(aim, 0.61 * unit + radius)
+      const delta = anchor.sub(vector(held.body.translation()))
+      if (delta.length() > 2 * unit) {
+        held = undefined
+      } else {
+        const impulse = delta.multiplyScalar(320)
+          .addScaledVector(drive.sub(vector(held.body.linvel())), 34)
+          .multiplyScalar(held.body.mass() * world.timestep)
+        held.body.applyImpulse(impulse, true)
+      }
+    }
+    world.step()
+  }
+
+  const events = new AbortController()
+  const opts = { signal: events.signal }
+  const locked = () => document.pointerLockElement === canvas
+  window.addEventListener('keydown', e => {
+    if (!locked() || e.repeat) return
+    keys.add(e.code)
+    if (e.code === 'KeyE') held = held ? undefined : findTarget()
+    if (e.code === 'Space') {
+      e.preventDefault()
+      if (cast(vector(player.translation()), new T.Vector3(0, -1, 0), 0.9 * unit)) {
+        player.setLinvel({ ...player.linvel(), y: 4 * unit }, true)
+      }
+    }
+  }, opts)
+  window.addEventListener('keyup', e => keys.delete(e.code), opts)
+  window.addEventListener('blur', () => keys.clear(), opts)
+  document.addEventListener('pointerlockchange', () => keys.clear(), opts)
+  document.addEventListener('pointerlockerror', () => status('Mouse capture denied. Allow pointer lock and click again.'), opts)
+  document.addEventListener('mousemove', e => {
+    if (!locked()) return
+    yaw -= e.movementX * 0.0024
+    pitch = T.MathUtils.clamp(pitch - e.movementY * 0.0024, -1.22, 0.88)
+  }, opts)
+  canvas.addEventListener('click', () => {
+    if (!locked()) {
+      canvas.requestPointerLock()?.catch(error => status(String(error)))
+    } else if (held) {
+      held.body.applyImpulse(aim.clone().multiplyScalar(held.body.mass() * unit * 6.5), true)
+      avatar.throwObject()
+      held = undefined
+    }
+  }, opts)
+
+  const resize = () => {
+    const { clientWidth: w, clientHeight: h } = canvas
+    if (w && h) {
+      renderer.setSize(w, h, false)
+      camera.aspect = w / h
+      camera.updateProjectionMatrix()
+    }
+  }
+  const observer = new ResizeObserver(resize)
+  observer.observe(canvas)
+  resize()
+  let previous = performance.now(), pending = world.timestep, frame = 0, last = ''
+  function render(now: number) {
+    const dt = Math.min((now - previous) / 1000, 0.1)
+    previous = now
+    camera.rotation.set(pitch, yaw, 0, 'YXZ')
+    camera.getWorldDirection(aim)
+    pending += dt
+    while (pending >= world.timestep) {
+      step()
+      pending -= world.timestep
+    }
+    for (const { mesh, body } of items.values()) {
+      mesh.position.copy(body.translation())
+      mesh.quaternion.copy(body.rotation())
+    }
+    const feet = vector(player.translation())
+    feet.y -= 0.85 * unit
+    avatar.root.position.copy(feet)
+    avatar.root.rotation.y = yaw
+    const v = player.linvel()
+    avatar.update(dt, Math.hypot(v.x, v.z) / unit, pitch, !!held)
+    shoulder.copy(feet).add(new T.Vector3(0, 1.38 * unit, 0))
+    const boom = new T.Vector3(0.52, 0.15, 2.4).applyQuaternion(camera.quaternion)
+    const length = boom.length() * unit
+    boom.normalize()
+    const obstruction = cast(shoulder, boom, length)
+    const distance = obstruction ? Math.max(0, obstruction.timeOfImpact - 0.1 * unit) : length
+    camera.position.copy(shoulder).addScaledVector(boom, distance)
+    avatar.root.visible = distance > 0.72 * unit
+    target = held ? undefined : findTarget()
+    const hint = !locked() ? 'Click to explore' : held ? held.prop.label + ' · Click to throw · E to drop'
+      : target ? 'E to pick up ' + target.prop.label : 'WASD to move · Esc to release mouse'
+    if (hint !== last) status(last = hint)
+    renderer.render(view, camera)
+    frame = requestAnimationFrame(render)
+  }
+  render(previous)
+  return () => {
+    cancelAnimationFrame(frame)
+    events.abort()
+    observer.disconnect()
+    if (locked()) document.exitPointerLock()
+    releaseScene(view)
+    renderer.dispose()
+    world.free()
+  }
+}
