@@ -1,0 +1,24 @@
+# Roomform client
+
+Open a saved room, explore the bundled example, or reconstruct a room with the [server](https://github.com/SaidAyad73/3D-World-Server). Use a desktop browser with WebGL 2 and pointer lock.
+
+## Run
+
+Use Node.js compatible with Vite 8 and run `npm ci` then `npm run dev`. Open the URL Vite prints. No server is needed for the sample. Click the room and press E to grab the orange parcel. Click to throw it or press E again to drop it. WASD walks, Shift runs, Space jumps and Escape releases the pointer.
+
+**Save ZIP** downloads the original scene with its manifest, physics, transforms and self-contained GLBs. Open it with **Open local scene** after restarting the app. The archive stores the reconstructed layout. It excludes gameplay progress, source photos and credentials. Use trusted archives.
+
+## Reconstruct
+
+1. Open Connection and supply the reachable server origin, a session token and the per-request timeout in seconds. Use HTTPS for remote servers. Credentials stay in the current tab. Configure the matching browser origin on the server.
+2. Choose one photo, overlapping views of one room, or one recorded video. Start reconstruction. A connection failure stops the request.
+3. Review each suggested object with **Edit**. Check its mask on the original image. Uncheck unwanted objects, give objects meaningful names for the physics estimator, or choose another view and drag a box around a missing object. Include or exclude areas by clicking.
+4. Build the selected objects. Save the result before ending the server session.
+
+## Contract and tests
+
+[openapi.yaml](openapi.yaml) defines the REST contract. Run `npm run contract` after edits, then `npm run build`. Commit the generated types with the specification. Update the pinned revision in the server workflow after both sides agree on changes.
+
+For a browser test, start Vite, set `CLIENT_URL` to its printed address and run `node tests/replay.mjs`. Set `BROWSER_CHANNEL` to an installed Playwright channel or install Chromium with `npx playwright install chromium`.
+
+See [code_structure.md](code_structure.md) for module responsibilities.
