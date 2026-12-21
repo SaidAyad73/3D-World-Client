@@ -63,7 +63,7 @@ export function studio() {
     box("cushion" + side, side, 0.82, -2.3, 0.78, 0.36, 0.72, "#c58a46", true);
   }
   box("table", 0, 0.38, 0, 2, 0.7, 1, "#6d4333");
-  box("parcel", 0, 0.99, 0.24, 0.5, 0.5, 0.5, "#ec7340", true);
+  box("parcel", 0.56, 1.08, 0.18, 0.62, 0.68, 0.62, "#ec7340", true);
   box("book", -0.65, 0.8, 0, 0.46, 0.12, 0.58, "#486175", true);
   for (let i = 0; i < 3; i++)
     box(

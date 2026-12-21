@@ -110,7 +110,7 @@ export async function play(canvas: HTMLCanvasElement, scene: Scene,
   world.createCollider(R.ColliderDesc.capsule(0.57 * unit, 0.28 * unit)
     .setMass(75).setFriction(0), player)
   const keys = new Set<string>()
-  let yaw = 0, pitch = -0.22, held: Item | undefined, target: Item | undefined
+  let yaw = 0, pitch = -0.32, held: Item | undefined, target: Item | undefined
   const aim = new T.Vector3()
   const shoulder = new T.Vector3()
   function cast(origin: T.Vector3, direction: T.Vector3, distance: number) {
