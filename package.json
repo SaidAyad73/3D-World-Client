@@ -7,7 +7,7 @@
     "test": "echo \"Error: no test specified\" && exit 1",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "contract": "openapi-typescript openapi.yaml -o src/contract.ts"
+    "contract": "openapi-typescript openapi.yaml --array-length -o src/contract.ts"
   },
   "keywords": [],
   "author": "",

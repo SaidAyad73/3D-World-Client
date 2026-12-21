@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Roomform • Scene studio</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header>
+      <strong
+        ><svg
+          viewBox="0 0 32 32"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          aria-hidden="true"
+        >
+          <path
+            d="M3 9 16 2 29 9V23L16 30 3 23ZM3 9 16 16 29 9M16 16V30M9 26V13L22 6"
+          /></svg
+        >Roomform</strong
+      ><span>Scene studio</span><button id="settings">Connection</button>
+    </header>
+    <main>
+      <aside>
+        <section id="home">
+          <small>RECONSTRUCTION</small>
+          <h1>Bring a room<br />into play.</h1>
+          <p>
+            Build a 3D space from photos or a video. Choose the objects you want
+            to keep, then explore.
+          </p>
+          <label id="upload"
+            ><input type="file" id="media" accept="image/*,video/*" multiple />
+            <svg
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              fill="none"
+              stroke-width="1.5"
+            >
+              <path d="M4 15v5h16v-5M12 16V3m-6 6 6-6 6 6" />
+            </svg>
+            <b id="choice">Choose photos or a video</b
+            ><span>Drop files here or browse</span></label
+          >
+          <button class="primary" id="build">Start reconstruction</button>
+          <div class="rule">or</div>
+          <button id="open">Open local scene</button
+          ><input hidden type="file" id="archive" accept=".zip" />
+        </section>
+        <section id="review" hidden>
+          <small>OBJECT REVIEW</small>
+          <h2>Choose objects</h2>
+          <p>
+            Uncheck objects to skip them. Select a name to edit the mask. Name
+            objects to improve physics estimates.
+          </p>
+          <select id="frame" aria-label="Source frame"></select>
+          <div id="objects"></div>
+          <select id="tool" aria-label="Mask editing tool">
+            <option value="add">Draw box to add</option>
+            <option value="positive">Click to include</option>
+            <option value="negative">Click to exclude</option>
+          </select>
+          <button class="primary" id="finish">Build selected objects</button
+          ><button id="cancel">Cancel review</button>
+        </section>
+        <output id="progress" role="status"></output>
+      </aside>
+      <article>
+        <div class="bar">
+          <small id="title">SAMPLE ROOM</small
+          ><button id="save">Save ZIP</button>
+        </div>
+        <div class="stage">
+          <canvas id="game" tabindex="0"></canvas
+          ><canvas id="mask" hidden></canvas>
+          <div id="cross"></div>
+          <span id="hint"></span>
+        </div>
+        <footer id="keys">
+          <kbd>WASD</kbd> Move <kbd>E</kbd> Grab / drop <kbd>Click</kbd> Throw
+          <kbd>Esc</kbd> Release mouse
+        </footer>
+      </article>
+    </main>
+    <dialog>
+      <form method="dialog">
+        <small>RECONSTRUCTION</small>
+        <h2>Server connection</h2>
+        <label
+          >Server URL<input
+            id="url"
+            type="url"
+            required
+            placeholder="HTTPS address"
+        /></label>
+        <label
+          >Session token<input
+            type="password"
+            id="token"
+            required
+            autocomplete="off"
+        /></label>
+        <label
+          >Request timeout in seconds<input
+            type="number"
+            id="timeout"
+            required
+            min="1"
+        /></label>
+        <p>
+          These settings last until you close or reload the page. Local scenes
+          work without a server.
+        </p>
+        <button class="primary">Apply</button
+        ><button formnovalidate value="cancel">Close</button>
+      </form>
+    </dialog>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

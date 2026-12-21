@@ -585,14 +585,31 @@ export interface components {
             /** @enum {integer} */
             version: 1;
             units: string;
-            spawn: number[];
+            spawn: [
+                number,
+                number,
+                number
+            ];
             objects: {
                 id: string;
                 label: string;
                 color: string;
-                position: number[];
-                size: number[];
-                rotation: number[];
+                position: [
+                    number,
+                    number,
+                    number
+                ];
+                size: [
+                    number,
+                    number,
+                    number
+                ];
+                rotation: [
+                    number,
+                    number,
+                    number,
+                    number
+                ];
                 physics: {
                     /** @enum {string} */
                     body_type: "fixed" | "dynamic";
@@ -634,7 +651,11 @@ export interface components {
         };
         Estimate: {
             label: string;
-            size: number[];
+            size: [
+                number,
+                number,
+                number
+            ];
             units: string;
             material?: string;
         };
