@@ -31,9 +31,11 @@ function releaseScene(scene: T.Scene) {
 export async function play(canvas: HTMLCanvasElement, scene: Scene,
                            files: Record<string, Uint8Array>, status: (text: string) => void) {
   await R.init()
-  // Express movement and gravity relative to the room. Never rescale the scan.
+  // Legacy archives encode scale in wall height. Open scenes use a ground
+  // slab 2.5% as thick as the same reference height. Keep all geometry intact.
+  const ground = scene.objects.find(o => o.id === 'shell-floor')
   const wall = scene.objects.find(o => o.id.startsWith('shell-wall'))
-  const unit = wall ? wall.size[1] / 2.8 : 1
+  const unit = wall ? wall.size[1] / 2.8 : ground ? ground.size[1] / 0.07 : 1
   const world = new R.World({ x: 0, y: -9.81 * unit, z: 0 })
   world.lengthUnit = unit
   const view = new T.Scene()
@@ -44,7 +46,7 @@ export async function play(canvas: HTMLCanvasElement, scene: Scene,
   renderer.shadowMap.type = T.PCFShadowMap
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
   const light = new T.DirectionalLight(0xffefd5, 2.1)
-  const center = scene.objects.find(o => o.id === 'shell-floor')?.position ?? scene.spawn
+  const center = ground?.position ?? scene.spawn
   light.target.position.set(...center)
   light.position.set(4, 8, 3).multiplyScalar(unit).add(light.target.position)
   light.castShadow = true
@@ -105,6 +107,9 @@ export async function play(canvas: HTMLCanvasElement, scene: Scene,
   avatar.root.scale.setScalar(unit)
   view.add(avatar.root)
   const start = new T.Vector3(...scene.spawn)
+  // Allow drops to lower platforms before treating a fall as out of bounds.
+  const fallLimit = scene.objects.reduce((low, o) =>
+    Math.min(low, o.position[1] - Math.hypot(...o.size) / 2), start.y) - 2 * unit
   const player = world.createRigidBody(R.RigidBodyDesc.dynamic().lockRotations().setCcdEnabled(true)
     .setTranslation(start.x, start.y + 0.86 * unit, start.z))
   world.createCollider(R.ColliderDesc.capsule(0.57 * unit, 0.28 * unit)
@@ -153,6 +158,11 @@ export async function play(canvas: HTMLCanvasElement, scene: Scene,
       }
     }
     world.step()
+    if (player.translation().y < fallLimit) {
+      held = undefined
+      player.setTranslation({ x: start.x, y: start.y + 0.86 * unit, z: start.z }, true)
+      player.setLinvel({ x: 0, y: 0, z: 0 }, true)
+    }
   }
 
   const events = new AbortController()

@@ -1,6 +1,6 @@
 import { play } from "./world";
 import { pack, unpack, validate, type Bundle } from "./storage";
-import { studio } from "./demo";
+import { sampleScene } from "./demo";
 import { Service } from "./api";
 import type { Candidate, Job } from "./types";
 
@@ -252,7 +252,7 @@ el("finish").onclick = () =>
     if (!selected.length) throw Error("Select at least one object.");
     await show(
       await service.finish(job.id, selected, status),
-      "RECONSTRUCTED ROOM",
+      "RECONSTRUCTED SCENE",
     );
   });
-run(() => show(studio(), "SAMPLE ROOM"));
+run(() => show(sampleScene(), "SAMPLE SCENE"));
