@@ -1,4 +1,5 @@
 import { chromium } from "playwright";
+import { zipSync } from "fflate";
 import assert from "node:assert/strict";
 const browser = await chromium.launch({
   channel: process.env.BROWSER_CHANNEL,
@@ -30,14 +31,20 @@ try {
   await p.reload();
   await p.getByText("Click to explore").waitFor();
   await p.context().setOffline(true);
-  await p
-    .locator("#archive")
-    .setInputFiles({
-      name: "scene.zip",
-      mimeType: "application/zip",
-      buffer: await (await import("node:fs/promises")).readFile(file),
-    });
+  await p.locator("#archive").setInputFiles({
+    name: "scene.zip",
+    mimeType: "application/zip",
+    buffer: await (await import("node:fs/promises")).readFile(file),
+  });
   await p.getByText("LOCAL SCENE", { exact: true }).waitFor({ timeout: 5000 });
+  await p.locator("#archive").setInputFiles({
+    name: "incomplete.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from(zipSync({})),
+  });
+  await p
+    .getByText("Error: Missing manifest.json", { exact: true })
+    .waitFor({ timeout: 5000 });
   assert.deepEqual(errors, []);
   console.log("Playback, pickup, throw and offline ZIP replay passed");
 } finally {

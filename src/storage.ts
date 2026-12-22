@@ -1,20 +1,32 @@
 import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
 import type { Scene } from "./types";
 export type Bundle = { scene: Scene; files: Record<string, Uint8Array> };
+/** Check transforms, physics and binary asset boundaries before creating bodies. */
 export function validate(bundle: Bundle) {
   const { scene, files } = bundle;
   const vector = (a: number[], n = 3) =>
     Array.isArray(a) && a.length === n && a.every(Number.isFinite);
-  if (scene.version !== 1 || !vector(scene.spawn) || !scene.objects?.length)
+  if (
+    !scene ||
+    scene.version !== 1 ||
+    !Array.isArray(scene.objects) ||
+    !scene.units ||
+    !vector(scene.spawn) ||
+    !scene.objects?.length
+  )
     throw Error("Unsupported or incomplete scene");
   const ids = new Set<string>();
   for (const o of scene.objects) {
     const p = o.physics;
     if (
+      typeof o.id !== "string" ||
       !o.id ||
+      typeof o.label !== "string" ||
+      typeof o.color !== "string" ||
       ids.has(o.id) ||
       !vector(o.position) ||
       !vector(o.rotation, 4) ||
+      Math.abs(Math.hypot(...o.rotation) - 1) > 1e-4 ||
       !vector(o.size) ||
       o.size.some((v) => v <= 0) ||
       !p ||
@@ -30,6 +42,21 @@ export function validate(bundle: Bundle) {
     ids.add(o.id);
     if (o.asset && (!/^[\w-]+\.glb$/.test(o.asset) || !files[o.asset]?.length))
       throw Error("Missing asset: " + o.asset);
+    if (o.asset) {
+      const bytes = files[o.asset];
+      const header = new DataView(
+        bytes.buffer,
+        bytes.byteOffset,
+        bytes.byteLength,
+      );
+      if (
+        bytes.length < 20 ||
+        header.getUint32(0, true) !== 0x46546c67 ||
+        header.getUint32(4, true) !== 2 ||
+        header.getUint32(8, true) !== bytes.length
+      )
+        throw Error("Invalid or incomplete GLB: " + o.asset);
+    }
   }
   return bundle;
 }
@@ -47,7 +74,15 @@ export function pack({ scene, files }: Bundle) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 export async function unpack(file: File) {
-  const files = unzipSync(new Uint8Array(await file.arrayBuffer()));
+  const seen = new Set<string>();
+  const files = unzipSync(new Uint8Array(await file.arrayBuffer()), {
+    filter(entry) {
+      if (seen.has(entry.name))
+        throw Error("Duplicate ZIP entry: " + entry.name);
+      seen.add(entry.name);
+      return entry.name === "manifest.json" || /^[\w-]+\.glb$/.test(entry.name);
+    },
+  });
   if (!files["manifest.json"]) throw Error("Missing manifest.json");
   const scene = JSON.parse(strFromU8(files["manifest.json"]));
   delete files["manifest.json"];

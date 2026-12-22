@@ -13,6 +13,7 @@ export class Service {
       url.search ||
       url.hash ||
       !token ||
+      !Number.isFinite(timeout) ||
       !(timeout > 0)
     )
       throw Error(
@@ -44,9 +45,13 @@ export class Service {
     });
     if (!response.ok)
       throw Error(response.status + " " + (await response.text()));
-    return binary
-      ? (new Uint8Array(await response.arrayBuffer()) as T)
-      : response.json();
+    try {
+      return binary
+        ? (new Uint8Array(await response.arrayBuffer()) as T)
+        : await response.json();
+    } catch (cause) {
+      throw new Error("Incomplete or invalid response from " + path, { cause });
+    }
   }
   async wait(job: Job, scene: boolean, status: (s: string) => void) {
     while (job.status === "queued" || job.status === "building") {
