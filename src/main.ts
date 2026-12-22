@@ -99,7 +99,7 @@ async function draw() {
   canvas.height = photo.height;
   ctx.drawImage(photo, 0, 0);
   photo.close();
-  if (!active) return;
+  if (!active?.mask) return;
   const mask = await bitmap(active.mask);
   const scratch = document.createElement("canvas");
   scratch.width = mask.width;

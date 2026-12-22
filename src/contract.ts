@@ -632,7 +632,7 @@ export interface components {
             id: string;
             label: string;
             frame: string;
-            mask: string;
+            mask?: string;
         };
         Error: {
             stage: string;

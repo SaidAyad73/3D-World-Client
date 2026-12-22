@@ -632,8 +632,7 @@
         "required": [
           "id",
           "label",
-          "frame",
-          "mask"
+          "frame"
         ]
       },
       "Error": {
