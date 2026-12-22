@@ -1,3 +1,4 @@
+import { behavior } from './physics'
 import * as T from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import R from '@dimforge/rapier3d-compat'
@@ -29,13 +30,13 @@ function releaseScene(scene: T.Scene) {
 }
 
 export async function play(canvas: HTMLCanvasElement, scene: Scene,
-                           files: Record<string, Uint8Array>, status: (text: string) => void) {
+                           files: Record<string, Uint8Array>, status: (text: string) => void, warnings: Set<string>) {
   await R.init()
   // Legacy archives encode scale in wall height. Open scenes use a ground
   // slab 2.5% as thick as the same reference height. Keep all geometry intact.
   const ground = scene.objects.find(o => o.id === 'shell-floor')
   const wall = scene.objects.find(o => o.id.startsWith('shell-wall'))
-  const unit = wall ? wall.size[1] / 2.8 : ground ? ground.size[1] / 0.07 : 1
+  const unit = scene.units === 'm' ? 1 : wall ? wall.size[1] / 2.8 : ground ? ground.size[1] / 0.07 : 1
   const world = new R.World({ x: 0, y: -9.81 * unit, z: 0 })
   world.lengthUnit = unit
   const view = new T.Scene()
@@ -84,15 +85,16 @@ export async function play(canvas: HTMLCanvasElement, scene: Scene,
         }
       })
       view.add(mesh)
-      const p = prop.physics
-      const moving = p.body_type === 'dynamic'
+      const p = behavior(prop, scene.units, warnings)
+      const moving = p.mass !== undefined
       const desc = moving ? R.RigidBodyDesc.dynamic().setCcdEnabled(true) : R.RigidBodyDesc.fixed()
       const rotation = new T.Quaternion(...prop.rotation).normalize()
       const body = world.createRigidBody(desc.setTranslation(...prop.position).setRotation(rotation))
       const half = new T.Vector3(...prop.size).multiplyScalar(0.5)
       const collider = R.ColliderDesc.cuboid(half.x, half.y, half.z)
-        .setRestitution(p.restitution).setFriction(p.friction)
-      if (moving) collider.setMass(p.mass_kg)
+      // Rapier requires both coefficients. A zero disables the missing response.
+      collider.setRestitution(p.restitution ?? 0).setFriction(p.friction ?? 0)
+      if (p.mass !== undefined) collider.setMass(p.mass)
       world.createCollider(collider, body)
       items.set(body.handle, { body, mesh, prop })
     }

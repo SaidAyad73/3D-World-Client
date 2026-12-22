@@ -56,15 +56,21 @@ async function show(next: Bundle, title: string) {
   validate(next);
   cleanup?.();
   reviewing(false);
+  const warnings = new Set<string>();
   cleanup = await play(
     game,
     next.scene,
     next.files,
     (text) => (el("hint").textContent = text),
+    warnings,
   );
   bundle = next;
   el("title").textContent = title;
-  status("");
+  status(
+    warnings.size
+      ? "Saved but unsupported physics fields: " + [...warnings].join(", ")
+      : "",
+  );
 }
 el("settings").onclick = () => dialog.showModal();
 el("save").onclick = () => pack(bundle);

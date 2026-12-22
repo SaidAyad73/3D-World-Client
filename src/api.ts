@@ -1,3 +1,5 @@
+import { apiVersion } from "./physics";
+import type { components } from "./contract";
 import type { Job, Scene, Candidate } from "./types";
 export class Service {
   constructor(
@@ -73,9 +75,16 @@ export class Service {
     );
   }
   async build(files: File[], status: (s: string) => void) {
-    const health = await this.request<{ version: string }>("/health");
-    if (health.version !== "1.0.0")
+    const health =
+      await this.request<components["schemas"]["Health"]>("/health");
+    if (health.version !== apiVersion)
       throw Error("Incompatible API version " + health.version);
+    if (
+      !health.capabilities ||
+      typeof health.capabilities !== "object" ||
+      Array.isArray(health.capabilities)
+    )
+      throw Error("Missing server capabilities");
     const data = new FormData();
     for (const file of files)
       data.append(file.type.startsWith("video/") ? "video" : "images", file);

@@ -1,3 +1,4 @@
+import { upgradeArchive, validatePhysics } from "./physics";
 import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
 import type { Scene } from "./types";
 export type Bundle = { scene: Scene; files: Record<string, Uint8Array> };
@@ -8,16 +9,15 @@ export function validate(bundle: Bundle) {
     Array.isArray(a) && a.length === n && a.every(Number.isFinite);
   if (
     !scene ||
-    scene.version !== 1 ||
+    scene.version !== 2 ||
     !Array.isArray(scene.objects) ||
-    !scene.units ||
+    !["m", "relative"].includes(scene.units) ||
     !vector(scene.spawn) ||
     !scene.objects?.length
   )
     throw Error("Unsupported or incomplete scene");
   const ids = new Set<string>();
   for (const o of scene.objects) {
-    const p = o.physics;
     if (
       typeof o.id !== "string" ||
       !o.id ||
@@ -29,16 +29,11 @@ export function validate(bundle: Bundle) {
       Math.abs(Math.hypot(...o.rotation) - 1) > 1e-4 ||
       !vector(o.size) ||
       o.size.some((v) => v <= 0) ||
-      !p ||
-      !["fixed", "dynamic"].includes(p.body_type) ||
-      ![p.mass_kg, p.restitution, p.friction].every(Number.isFinite) ||
-      p.mass_kg < 0 ||
-      (p.body_type === "dynamic" && !p.mass_kg) ||
-      p.restitution < 0 ||
-      p.restitution > 1 ||
-      p.friction < 0
+      (o.volume_m3 !== undefined &&
+        (!Number.isFinite(o.volume_m3) || o.volume_m3 <= 0))
     )
       throw Error("Invalid scene object: " + o.id);
+    validatePhysics(o);
     ids.add(o.id);
     if (o.asset && (!/^[\w-]+\.glb$/.test(o.asset) || !files[o.asset]?.length))
       throw Error("Missing asset: " + o.asset);
@@ -84,7 +79,7 @@ export async function unpack(file: File) {
     },
   });
   if (!files["manifest.json"]) throw Error("Missing manifest.json");
-  const scene = JSON.parse(strFromU8(files["manifest.json"]));
+  const scene = upgradeArchive(JSON.parse(strFromU8(files["manifest.json"])));
   delete files["manifest.json"];
   return validate({ scene, files });
 }

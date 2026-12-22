@@ -2,7 +2,7 @@ import type { Scene } from "./types";
 /** Open practice platform with a parcel in reach at spawn. */
 export function sampleScene() {
   const scene: Scene = {
-    version: 1,
+    version: 2,
     units: "relative",
     spawn: [0, 0, 2],
     objects: [],
@@ -26,10 +26,10 @@ export function sampleScene() {
       size: [w, h, d],
       rotation: [0, 0, 0, 1],
       physics: {
-        body_type: movable ? "dynamic" : "fixed",
-        mass_kg: movable ? 1 : 0,
-        friction: 0.65,
-        restitution: 0.17,
+        rigid_body: movable
+          ? { body_type: "dynamic", mass_kg: 1 }
+          : { body_type: "fixed" },
+        contact: { friction: 0.65, restitution: 0.17 },
       },
     });
   }
