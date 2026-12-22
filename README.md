@@ -26,3 +26,12 @@ The viewer keeps reconstructed dimensions intact. It estimates avatar scale from
 For a browser test, start Vite, set `CLIENT_URL` to its printed address and run `node tests/replay.mjs`. Set `BROWSER_CHANNEL` to an installed Playwright channel or install Chromium with `npx playwright install chromium`.
 
 See [code_structure.md](code_structure.md) for module responsibilities.
+## Physics components and archive compatibility
+
+The client checks the API version and capability map before upload. Version 2 scenes group estimates by component ID in each object's physics record. An empty record is valid. Known values are validated against the client contract, including zero friction and restitution. The client preserves unfamiliar components and fields on save and reports them when loading. Version 1 ZIPs migrate in memory and save in version 2 format.
+
+Every object receives a box collider from the reconstructed dimensions. Unknown body types and dynamic bodies without usable mass remain collision-only. To enable gravity, pickup and throwing, supply a dynamic body with positive mass in kilograms. A second option is positive density and a reliable enclosed volume in cubic meters on a calibrated scene with units `m`. Relative dimensions never establish physical volume. Rapier requires numeric contact coefficients. Missing values contribute zero to the engine's contact calculation without changing the archived estimates. The other collider can still contribute to the combined response.
+
+To extend physics, add the component schema under `components.schemas.Physics.properties` in the client contract and describe estimation instructions there. Register the handler in `src/physics.ts`, regenerate the types and update the server's contract pin. Add engine support for new behaviors where needed. General request and archive handling stay unchanged.
+
+Run `node tests/physics.mjs` against the Vite development server with the same environment as the replay test. It covers missing estimates, mass derivation, zero coefficients, invalid values, a custom handler, legacy loading and preservation of unknown components.
