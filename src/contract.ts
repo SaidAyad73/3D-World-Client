@@ -575,16 +575,28 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         Physics: {
-            /** @enum {string} */
-            body_type: "fixed" | "dynamic";
-            mass_kg: number;
-            friction: number;
-            restitution: number;
+            /** @description Estimate whether the object is fixed or dynamic. Supply positive mass in kg or density in kg per cubic meter only when known. Relative lengths are not meters. */
+            rigid_body?: {
+                /** @enum {string} */
+                body_type?: "fixed" | "dynamic";
+                mass_kg?: number;
+                density_kg_m3?: number;
+            };
+            /** @description Estimate surface friction and bounce. Omit unknown values. */
+            contact?: {
+                friction?: number;
+                restitution?: number;
+            };
+        } & {
+            [key: string]: {
+                [key: string]: unknown;
+            };
         };
         Scene: {
             /** @enum {integer} */
-            version: 1;
-            units: string;
+            version: 2;
+            /** @enum {string} */
+            units: "relative" | "m";
             spawn: [
                 number,
                 number,
@@ -610,14 +622,10 @@ export interface components {
                     number,
                     number
                 ];
-                physics: {
-                    /** @enum {string} */
-                    body_type: "fixed" | "dynamic";
-                    mass_kg: number;
-                    friction: number;
-                    restitution: number;
-                };
+                physics: components["schemas"]["Physics"];
                 asset?: string;
+                /** @description Only report measured or reliably derived enclosed volume from calibrated geometry. */
+                volume_m3?: number;
             }[];
         };
         Candidate: {
@@ -644,7 +652,13 @@ export interface components {
             revision?: string;
         };
         Health: {
-            version: string;
+            /** @enum {string} */
+            version: "2.0.0";
+            capabilities: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
         };
         Selection: {
             objects: components["schemas"]["Candidate"][];

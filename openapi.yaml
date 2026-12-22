@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Scene reconstruction",
-    "version": "1.0.0"
+    "version": "2.0.0"
   },
   "security": [
     {
@@ -478,29 +478,47 @@
       "Physics": {
         "type": "object",
         "properties": {
-          "body_type": {
-            "type": "string",
-            "enum": [
-              "fixed",
-              "dynamic"
-            ]
+          "rigid_body": {
+            "type": "object",
+            "description": "Estimate whether the object is fixed or dynamic. Supply positive mass in kg or density in kg per cubic meter only when known. Relative lengths are not meters.",
+            "properties": {
+              "body_type": {
+                "type": "string",
+                "enum": [
+                  "fixed",
+                  "dynamic"
+                ]
+              },
+              "mass_kg": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "density_kg_m3": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            }
           },
-          "mass_kg": {
-            "type": "number"
-          },
-          "friction": {
-            "type": "number"
-          },
-          "restitution": {
-            "type": "number"
+          "contact": {
+            "type": "object",
+            "description": "Estimate surface friction and bounce. Omit unknown values.",
+            "properties": {
+              "friction": {
+                "type": "number",
+                "minimum": 0
+              },
+              "restitution": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            }
           }
         },
-        "required": [
-          "body_type",
-          "mass_kg",
-          "friction",
-          "restitution"
-        ]
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": true
+        }
       },
       "Scene": {
         "type": "object",
@@ -508,11 +526,15 @@
           "version": {
             "type": "integer",
             "enum": [
-              1
+              2
             ]
           },
           "units": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "relative",
+              "m"
+            ]
           },
           "spawn": {
             "type": "array",
@@ -561,34 +583,15 @@
                   "maxItems": 4
                 },
                 "physics": {
-                  "type": "object",
-                  "properties": {
-                    "body_type": {
-                      "type": "string",
-                      "enum": [
-                        "fixed",
-                        "dynamic"
-                      ]
-                    },
-                    "mass_kg": {
-                      "type": "number"
-                    },
-                    "friction": {
-                      "type": "number"
-                    },
-                    "restitution": {
-                      "type": "number"
-                    }
-                  },
-                  "required": [
-                    "body_type",
-                    "mass_kg",
-                    "friction",
-                    "restitution"
-                  ]
+                  "$ref": "#/components/schemas/Physics"
                 },
                 "asset": {
                   "type": "string"
+                },
+                "volume_m3": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "Only report measured or reliably derived enclosed volume from calibrated geometry."
                 }
               },
               "required": [
@@ -698,11 +701,22 @@
         "type": "object",
         "properties": {
           "version": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "2.0.0"
+            ]
+          },
+          "capabilities": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": true
+            }
           }
         },
         "required": [
-          "version"
+          "version",
+          "capabilities"
         ]
       },
       "Selection": {
