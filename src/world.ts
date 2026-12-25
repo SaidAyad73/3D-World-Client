@@ -6,8 +6,92 @@ import type { Scene } from './types'
 import { createAvatar } from './avatar'
 
 type Prop = Scene['objects'][number]
-type Item = { prop: Prop; mesh: T.Object3D; body: R.RigidBody }
+type Item = { prop: Prop; mesh: T.Object3D; body: R.RigidBody; radius: number }
 const vector = (v: R.Vector) => new T.Vector3(v.x, v.y, v.z)
+
+function extractMeshGeometry(root: T.Object3D): {
+  vertices: Float32Array;
+  indices: Uint32Array;
+} {
+  root.updateMatrixWorld(true);
+  const rootInverse = root.matrixWorld.clone().invert();
+  const local = new T.Matrix4();
+  const point = new T.Vector3();
+  const verts: number[] = [];
+  const tris: number[] = [];
+
+  root.traverse((node) => {
+    if (!(node instanceof T.Mesh)) return;
+    const pos = node.geometry?.getAttribute("position");
+    if (!pos || pos.count < 3) return;
+    local.multiplyMatrices(rootInverse, node.matrixWorld);
+    const base = verts.length / 3;
+    for (let i = 0; i < pos.count; i++) {
+      point.fromBufferAttribute(pos, i).applyMatrix4(local);
+      verts.push(point.x, point.y, point.z);
+    }
+    const index = node.geometry.getIndex();
+    if (index) {
+      for (let i = 0; i + 2 < index.count; i += 3) {
+        tris.push(
+          base + index.getX(i),
+          base + index.getX(i + 1),
+          base + index.getX(i + 2),
+        );
+      }
+    } else {
+      for (let i = 0; i + 2 < pos.count; i += 3) {
+        tris.push(base + i, base + i + 1, base + i + 2);
+      }
+    }
+  });
+  return {
+    vertices: new Float32Array(verts),
+    indices: new Uint32Array(tris),
+  };
+}
+
+function sampleVertices(vertices: Float32Array, maxPoints: number): Float32Array {
+  const count = vertices.length / 3;
+  if (count <= maxPoints) return vertices;
+  const step = Math.ceil(count / maxPoints);
+  const sampled: number[] = [];
+  for (let i = 0; i < count; i += step) {
+    const offset = i * 3;
+    sampled.push(vertices[offset], vertices[offset + 1], vertices[offset + 2]);
+  }
+  return new Float32Array(sampled);
+}
+
+function buildCollider(
+  prop: Prop,
+  mesh: T.Object3D,
+  moving: boolean,
+  warnings: Set<string>,
+): R.ColliderDesc {
+  const half = new T.Vector3(...prop.size).multiplyScalar(0.5);
+  const fallback = () => R.ColliderDesc.cuboid(half.x, half.y, half.z);
+  if (!prop.asset) return fallback();
+
+  const { vertices, indices } = extractMeshGeometry(mesh);
+  if (vertices.length < 9) {
+    warnings.add(prop.id + ".collider_fallback");
+    return fallback();
+  }
+  if (!moving) {
+    if (indices.length < 3) {
+      warnings.add(prop.id + ".collider_fallback");
+      return fallback();
+    }
+    return R.ColliderDesc.trimesh(vertices, indices);
+  }
+  const hull = R.ColliderDesc.convexHull(sampleVertices(vertices, 2048));
+  if (!hull) {
+    warnings.add(prop.id + ".collider_fallback");
+    return fallback();
+  }
+  return hull;
+}
 
 function releaseScene(scene: T.Scene) {
   const materials = new Set<T.Material>()
@@ -90,13 +174,17 @@ export async function play(canvas: HTMLCanvasElement, scene: Scene,
       const desc = moving ? R.RigidBodyDesc.dynamic().setCcdEnabled(true) : R.RigidBodyDesc.fixed()
       const rotation = new T.Quaternion(...prop.rotation).normalize()
       const body = world.createRigidBody(desc.setTranslation(...prop.position).setRotation(rotation))
-      const half = new T.Vector3(...prop.size).multiplyScalar(0.5)
-      const collider = R.ColliderDesc.cuboid(half.x, half.y, half.z)
+      const collider = buildCollider(prop, mesh, moving, warnings)
       // Rapier requires both coefficients. A zero disables the missing response.
       collider.setRestitution(p.restitution ?? 0).setFriction(p.friction ?? 0)
       if (p.mass !== undefined) collider.setMass(p.mass)
       world.createCollider(collider, body)
-      items.set(body.handle, { body, mesh, prop })
+      const bounds = new T.Box3().setFromObject(mesh)
+      const sphere = bounds.getBoundingSphere(new T.Sphere())
+      const radius = Number.isFinite(sphere.radius) && sphere.radius > 0
+        ? sphere.radius
+        : Math.max(...prop.size) / 2
+      items.set(body.handle, { body, mesh, prop, radius })
     }
   } catch (error) {
     releaseScene(view)
@@ -146,9 +234,8 @@ export async function play(canvas: HTMLCanvasElement, scene: Scene,
     player.setLinvel(drive, true)
     if (held) {
       // A damped spring follows the hand target while preserving contacts.
-      const radius = Math.max(...held.prop.size) / 2
       const anchor = vector(player.translation()).add(new T.Vector3(0, 0.46 * unit, 0))
-        .addScaledVector(aim, 0.61 * unit + radius)
+        .addScaledVector(aim, 0.61 * unit + held.radius)
       const delta = anchor.sub(vector(held.body.translation()))
       if (delta.length() > 2 * unit) {
         held = undefined

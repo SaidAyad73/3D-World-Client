@@ -12,8 +12,10 @@ try {
   await page.goto(process.env.CLIENT_URL);
   await page.getByText("Click to explore").waitFor();
   const data = await page.evaluate(async () => {
-    const { behavior, validatePhysics } = await import("/src/physics.ts");
+    const { behavior, validatePhysics, defaultPhysics } = await import("/src/physics.ts");
     const { sampleScene } = await import("/src/demo.ts");
+    const defaults = defaultPhysics();
+    validatePhysics({ id: "def", physics: defaults });
     const warnings = new Set();
     const prop = { id: "prop", volume_m3: 0.25, physics: {} };
     const resolve = (physics, units = "relative", handlers) => {
@@ -50,11 +52,16 @@ try {
       error = cause.message;
     }
     return {
+      defaults,
       results,
       warnings: [...warnings],
       error,
       scene: sampleScene().scene,
     };
+  });
+  assert.deepEqual(data.defaults, {
+    rigid_body: { body_type: "fixed" },
+    contact: { friction: 0.5, restitution: 0.1 },
   });
   assert.deepEqual(data.results, [
     {},

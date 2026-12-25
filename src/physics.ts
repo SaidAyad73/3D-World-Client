@@ -90,6 +90,33 @@ export function behavior(
   return result;
 }
 
+/** Build validated fallback defaults for every supported physics component from the schema. */
+export function defaultPhysics(): Physics {
+  const defaults: Record<string, Record<string, unknown>> = {};
+  for (const [id, compSchema] of Object.entries<any>(schema.properties ?? {})) {
+    if (compSchema.default && typeof compSchema.default === "object") {
+      defaults[id] = structuredClone(compSchema.default);
+      continue;
+    }
+    const fields = compSchema.properties ?? {};
+    const built: Record<string, unknown> = {};
+    for (const [field, fieldSchema] of Object.entries<any>(fields)) {
+      if (Object.hasOwn(fieldSchema, "default")) {
+        built[field] = structuredClone(fieldSchema.default);
+      }
+    }
+    if (!Object.keys(built).length) {
+      throw Error("Missing schema defaults for physics component: " + id);
+    }
+    defaults[id] = built;
+  }
+  if (!validate(defaults)) {
+    const issue = validate.errors![0];
+    throw Error("Invalid schema default physics" + issue.instancePath + " " + issue.message);
+  }
+  return defaults as Physics;
+}
+
 /** Upgrade the flat v1 fields in memory, including its zero-mass fixed bodies. */
 export function upgradeArchive(scene: any) {
   if (scene?.version !== 1 || !Array.isArray(scene.objects)) return scene;

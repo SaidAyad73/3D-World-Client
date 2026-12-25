@@ -481,36 +481,48 @@
           "rigid_body": {
             "type": "object",
             "description": "Estimate whether the object is fixed or dynamic. Supply positive mass in kg or density in kg per cubic meter only when known. Relative lengths are not meters.",
+            "default": {
+              "body_type": "fixed"
+            },
             "properties": {
               "body_type": {
                 "type": "string",
                 "enum": [
                   "fixed",
                   "dynamic"
-                ]
+                ],
+                "default": "fixed"
               },
               "mass_kg": {
                 "type": "number",
-                "exclusiveMinimum": 0
+                "exclusiveMinimum": 0,
+                "default": 1.0
               },
               "density_kg_m3": {
                 "type": "number",
-                "exclusiveMinimum": 0
+                "exclusiveMinimum": 0,
+                "default": 500.0
               }
             }
           },
           "contact": {
             "type": "object",
             "description": "Estimate surface friction and bounce. Omit unknown values.",
+            "default": {
+              "friction": 0.5,
+              "restitution": 0.1
+            },
             "properties": {
               "friction": {
                 "type": "number",
-                "minimum": 0
+                "minimum": 0,
+                "default": 0.5
               },
               "restitution": {
                 "type": "number",
                 "minimum": 0,
-                "maximum": 1
+                "maximum": 1,
+                "default": 0.1
               }
             }
           }
@@ -808,6 +820,9 @@
             "type": "string"
           },
           "box": {
+            "type": "string"
+          },
+          "text": {
             "type": "string"
           }
         },

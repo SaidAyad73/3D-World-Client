@@ -575,16 +575,34 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         Physics: {
-            /** @description Estimate whether the object is fixed or dynamic. Supply positive mass in kg or density in kg per cubic meter only when known. Relative lengths are not meters. */
+            /**
+             * @description Estimate whether the object is fixed or dynamic. Supply positive mass in kg or density in kg per cubic meter only when known. Relative lengths are not meters.
+             * @default {
+             *       "body_type": "fixed"
+             *     }
+             */
             rigid_body?: {
-                /** @enum {string} */
+                /**
+                 * @default fixed
+                 * @enum {string}
+                 */
                 body_type?: "fixed" | "dynamic";
+                /** @default 1 */
                 mass_kg?: number;
+                /** @default 500 */
                 density_kg_m3?: number;
             };
-            /** @description Estimate surface friction and bounce. Omit unknown values. */
+            /**
+             * @description Estimate surface friction and bounce. Omit unknown values.
+             * @default {
+             *       "friction": 0.5,
+             *       "restitution": 0.1
+             *     }
+             */
             contact?: {
+                /** @default 0.5 */
                 friction?: number;
+                /** @default 0.1 */
                 restitution?: number;
             };
         } & {
@@ -688,6 +706,7 @@ export interface components {
             prior?: string;
             points?: string;
             box?: string;
+            text?: string;
         };
         ObjectInput: {
             /** Format: binary */
