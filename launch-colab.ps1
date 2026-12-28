@@ -276,7 +276,7 @@ repo_url = $($ServerRepoUrl | ConvertTo-Json)
 branch = $($ServerBranch | ConvertTo-Json)
 if remote_dir.exists():
     shutil.rmtree(remote_dir)
-clone_cmd = ['git', 'clone', '--depth', '1']
+clone_cmd = ['git', 'clone']
 if branch:
     clone_cmd += ['--branch', branch]
 clone_cmd += [repo_url, str(remote_dir)]
