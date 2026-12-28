@@ -3,7 +3,7 @@ import * as T from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import R from '@dimforge/rapier3d-compat'
 import type { Scene } from './types'
-import { createAvatar } from './avatar'
+import { createAvatar, type TrackingController } from './avatar'
 
 type Prop = Scene['objects'][number]
 type Item = { prop: Prop; mesh: T.Object3D; body: R.RigidBody; radius: number }
@@ -114,7 +114,8 @@ function releaseScene(scene: T.Scene) {
 }
 
 export async function play(canvas: HTMLCanvasElement, scene: Scene,
-                           files: Record<string, Uint8Array>, status: (text: string) => void, warnings: Set<string>) {
+                           files: Record<string, Uint8Array>, status: (text: string) => void, warnings: Set<string>,
+                           onTrackingStatus?: (text: string) => void): Promise<{ cleanup: () => void; tracking: TrackingController }> {
   await R.init()
   // Legacy archives encode scale in wall height. Open scenes use a ground
   // slab 2.5% as thick as the same reference height. Keep all geometry intact.
@@ -193,7 +194,7 @@ export async function play(canvas: HTMLCanvasElement, scene: Scene,
     throw error
   }
 
-  const avatar = createAvatar()
+  const avatar = await createAvatar(undefined, onTrackingStatus)
   avatar.root.scale.setScalar(unit)
   view.add(avatar.root)
   const start = new T.Vector3(...scene.spawn)
@@ -206,6 +207,7 @@ export async function play(canvas: HTMLCanvasElement, scene: Scene,
     .setMass(75).setFriction(0), player)
   const keys = new Set<string>()
   let yaw = 0, pitch = -0.32, held: Item | undefined, target: Item | undefined
+  let prevTrackGrab = false
   const aim = new T.Vector3()
   const shoulder = new T.Vector3()
   function cast(origin: T.Vector3, direction: T.Vector3, distance: number) {
@@ -226,9 +228,22 @@ export async function play(canvas: HTMLCanvasElement, scene: Scene,
   }
 
   function step() {
-    const drive = new T.Vector3(Number(keys.has('KeyD')) - Number(keys.has('KeyA')), 0,
-      Number(keys.has('KeyS')) - Number(keys.has('KeyW')))
-    drive.normalize().applyAxisAngle(new T.Vector3(0, 1, 0), yaw)
+    const keyX = Number(keys.has('KeyD')) - Number(keys.has('KeyA'))
+    const keyZ = Number(keys.has('KeyS')) - Number(keys.has('KeyW'))
+    const hasKeyMove = keyX !== 0 || keyZ !== 0
+    const track = avatar.getTrackingInput()
+
+    if (track.active && track.grabbing !== prevTrackGrab) {
+      if (track.grabbing && !held) held = findTarget()
+      else if (!track.grabbing && held) held = undefined
+    }
+    prevTrackGrab = track.active && track.grabbing
+
+    const drive = hasKeyMove
+      ? new T.Vector3(keyX, 0, keyZ).normalize()
+      : new T.Vector3(track.active ? track.moveX : 0, 0, track.active ? track.moveZ : 0)
+    if (drive.lengthSq() > 1) drive.normalize()
+    drive.applyAxisAngle(new T.Vector3(0, 1, 0), yaw)
       .multiplyScalar(unit * (keys.has('ShiftLeft') ? 4.5 : 2.3))
     drive.y = player.linvel().y
     player.setLinvel(drive, true)
@@ -335,13 +350,15 @@ export async function play(canvas: HTMLCanvasElement, scene: Scene,
     frame = requestAnimationFrame(render)
   }
   render(previous)
-  return () => {
+  const cleanup = () => {
     cancelAnimationFrame(frame)
     events.abort()
     observer.disconnect()
+    avatar.dispose()
     if (locked()) document.exitPointerLock()
     releaseScene(view)
     renderer.dispose()
     world.free()
   }
+  return { cleanup, tracking: avatar.tracking }
 }

@@ -161,6 +161,103 @@ article {
   justify-content: space-between;
   margin-bottom: 12px;
 }
+#trackStatus {
+  margin-left: auto;
+  font-size: 12px;
+  color: #58685f;
+}
+#cameraSelect {
+  width: auto;
+  font-size: 13px;
+  padding: 9px 10px;
+}
+#trackMonitor {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 224px;
+  background: #10211cd9;
+  border: 1px solid #35584d;
+  border-radius: 10px;
+  padding: 6px;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.monitorFrame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  background: #0a1512;
+  border-radius: 6px;
+  overflow: hidden;
+}
+#trackVideo,
+#trackSkeleton {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+#trackVideo {
+  object-fit: cover;
+}
+#trackMonitorLabel {
+  font: 600 11px monospace;
+  color: #e6f2ed;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#trackMonitorLabel.warn {
+  color: #f4b266;
+}
+#trackMonitorLabel.ok {
+  color: #6ee7b7;
+}
+#calGuide {
+  list-style: decimal;
+  margin: 4px 0 2px;
+  padding-left: 18px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #b7cbc3;
+}
+#calGuide li.active {
+  color: #ffffff;
+  font-weight: 600;
+}
+#calGuide li.done {
+  color: #6ee7b7;
+  text-decoration: line-through;
+}
+#calGuide li.warn {
+  color: #f4b266;
+  font-weight: 600;
+}
+#calBar {
+  width: 100%;
+  height: 4px;
+  background: #203a32;
+  border-radius: 4px;
+  overflow: hidden;
+}
+#calBarFill {
+  height: 100%;
+  width: 0%;
+  background: #6ee7b7;
+  transition: width 120ms linear;
+}
+#calCue {
+  margin: 2px 0 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: #d6e6df;
+  text-align: center;
+}
 .stage {
   position: relative;
   flex: 1;

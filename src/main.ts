@@ -1,11 +1,163 @@
 import { play } from "./world";
+import type { TrackingController, TrackingMonitorSnapshot } from "./avatar";
 import { pack, unpack, validate, type Bundle } from "./storage";
 import { sampleScene } from "./demo";
-import { Service } from "./api";
+import { Service, TrackingService } from "./api";
 import type { Candidate, Job } from "./types";
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
+const svgEl = document.getElementById("trackSkeleton") as unknown as SVGSVGElement;
+const SVG_NS = "http://www.w3.org/2000/svg";
+const POSE_EDGES: [number, number][] = [
+  [0, 1], [0, 2], [1, 3], [2, 4], [5, 6], [5, 7], [7, 9],
+  [6, 8], [8, 10], [5, 11], [6, 12], [11, 12], [11, 13],
+  [13, 15], [12, 14], [14, 16],
+];
+const HAND_EDGES: [number, number][] = [
+  [0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8],
+  [5, 9], [9, 10], [10, 11], [11, 12], [9, 13], [13, 14], [14, 15], [15, 16],
+  [13, 17], [17, 18], [18, 19], [19, 20], [0, 17],
+];
+const poseLines = POSE_EDGES.map(() => {
+  const line = document.createElementNS(SVG_NS, "line");
+  line.setAttribute("stroke-width", "6");
+  line.setAttribute("stroke-linecap", "round");
+  svgEl.append(line);
+  return line;
+});
+const poseDots = Array.from({ length: 17 }, () => {
+  const dot = document.createElementNS(SVG_NS, "circle");
+  dot.setAttribute("r", "7");
+  svgEl.append(dot);
+  return dot;
+});
+const handLayers = (["left", "right"] as const).map((side) => {
+  const color = side === "left" ? "#7dd3fc" : "#fcd34d";
+  const lines = HAND_EDGES.map(() => {
+    const line = document.createElementNS(SVG_NS, "line");
+    line.setAttribute("stroke", color);
+    line.setAttribute("stroke-width", "3");
+    svgEl.append(line);
+    return line;
+  });
+  const dots = Array.from({ length: 21 }, () => {
+    const dot = document.createElementNS(SVG_NS, "circle");
+    dot.setAttribute("r", "3.5");
+    dot.setAttribute("fill", color);
+    svgEl.append(dot);
+    return dot;
+  });
+  return { side, lines, dots };
+});
+const videoEl = el<HTMLImageElement>("trackVideo");
+const cameraSelect = el<HTMLSelectElement>("cameraSelect");
+function renderMonitor(m: TrackingMonitorSnapshot) {
+  const box = el("trackMonitor");
+  const label = el("trackMonitorLabel");
+  box.hidden = !m.connected;
+  if (!m.connected) {
+    if (videoEl.getAttribute("src")) videoEl.removeAttribute("src");
+    return;
+  }
+  const desiredSrc = trackingApi ? `${trackingApi.videoUrl()}?t=${videoSession}` : "";
+  if (desiredSrc && videoEl.getAttribute("src") !== desiredSrc) {
+    videoEl.setAttribute("src", desiredSrc);
+  }
+  label.textContent = m.label;
+  label.className = m.level === "ok" ? "ok" : m.level === "warn" ? "warn" : "";
+  const pct = m.calibrationTarget > 0
+    ? Math.round((m.calibrationSamples / m.calibrationTarget) * 100)
+    : 0;
+  el("calBarFill").style.width = `${pct}%`;
+  el("calBar").setAttribute("aria-valuenow", String(pct));
+
+  const step1 = el("calStep1");
+  const step2 = el("calStep2");
+  const step3 = el("calStep3");
+  const guide = el("calGuide");
+  const cue = el("calCue");
+
+  step1.className = m.inFrame ? "done" : "active";
+  step2.className = m.mismatch
+    ? "warn"
+    : m.orientationConfirmed
+      ? "done"
+      : m.inFrame
+        ? "active"
+        : "";
+  step3.className = m.calibrated
+    ? "done"
+    : m.orientationConfirmed
+      ? "active"
+      : "";
+  guide.hidden = m.calibrated;
+  el("calBar").hidden = m.calibrated;
+
+  if (!m.inFrame) {
+    cue.textContent = "Step back so your head, shoulders, and hips are inside the frame.";
+  } else if (m.mismatch) {
+    cue.textContent = "Left/right mismatch detected. Click Recalibrate and face the camera.";
+  } else if (!m.orientationConfirmed) {
+    cue.textContent = "Keep facing straight ahead so left and right lock in.";
+  } else if (!m.calibrated) {
+    cue.textContent = `Hold still upright (${m.calibrationSamples}/${m.calibrationTarget}).`;
+  } else {
+    cue.textContent = "Calibrated. Lean to move · Pinch or fist to grab · Open to drop.";
+  }
+
+  svgEl.setAttribute("viewBox", `0 0 ${m.width} ${m.height}`);
+  poseLines.forEach((line, i) => {
+    const a = m.keypoints?.[POSE_EDGES[i][0]];
+    const b = m.keypoints?.[POSE_EDGES[i][1]];
+    const show = Boolean(a && b && a[2] > 0 && b[2] > 0);
+    line.style.display = show ? "" : "none";
+    if (!show || !a || !b) return;
+    line.setAttribute("x1", String(a[0] * m.width));
+    line.setAttribute("y1", String(a[1] * m.height));
+    line.setAttribute("x2", String(b[0] * m.width));
+    line.setAttribute("y2", String(b[1] * m.height));
+    line.setAttribute("stroke", Math.min(a[2], b[2]) < 0.5 ? "#f4b266" : "#6ee7b7");
+  });
+  poseDots.forEach((dot, i) => {
+    const p = m.keypoints?.[i];
+    const show = Boolean(p && p[2] > 0);
+    dot.style.display = show ? "" : "none";
+    if (!show || !p) return;
+    dot.setAttribute("cx", String(p[0] * m.width));
+    dot.setAttribute("cy", String(p[1] * m.height));
+    dot.setAttribute("fill", p[2] < 0.5 ? "#f4b266" : "#a7f3d0");
+  });
+  for (const layer of handLayers) {
+    const pts = m.hands?.[layer.side];
+    const show = Boolean(pts && pts.length === 21);
+    layer.lines.forEach((line, i) => {
+      line.style.display = show ? "" : "none";
+      if (!show || !pts) return;
+      const a = pts[HAND_EDGES[i][0]];
+      const b = pts[HAND_EDGES[i][1]];
+      line.setAttribute("x1", String(a.x * m.width));
+      line.setAttribute("y1", String(a.y * m.height));
+      line.setAttribute("x2", String(b.x * m.width));
+      line.setAttribute("y2", String(b.y * m.height));
+    });
+    layer.dots.forEach((dot, i) => {
+      dot.style.display = show ? "" : "none";
+      if (!show || !pts) return;
+      dot.setAttribute("cx", String(pts[i].x * m.width));
+      dot.setAttribute("cy", String(pts[i].y * m.height));
+    });
+  }
+}
+window.setInterval(() => {
+  if (!tracking) {
+    el("trackMonitor").hidden = true;
+    return;
+  }
+  const m = tracking.getMonitor();
+  renderMonitor(m);
+  if (m.connected) el("trackStatus").textContent = m.label;
+}, 100);
 const input = (id: string) => el<HTMLInputElement>(id);
 const dialog = document.querySelector("dialog")!;
 const game = el<HTMLCanvasElement>("game"),
@@ -15,12 +167,19 @@ const frame = el<HTMLSelectElement>("frame"),
   tool = el<HTMLSelectElement>("tool");
 let bundle: Bundle,
   cleanup: (() => void) | undefined,
+  tracking: TrackingController | undefined,
+  trackingApi: TrackingService | undefined,
+  videoSession = 0,
   service: Service,
   job: Job;
 let candidates: Candidate[] = [],
   active: Candidate | undefined;
 const excluded = new Set<string>();
 const status = (text: string) => (el("progress").textContent = text);
+if (import.meta.env.VITE_SERVER_URL) input("url").value = import.meta.env.VITE_SERVER_URL;
+if (import.meta.env.VITE_SESSION_TOKEN) input("token").value = import.meta.env.VITE_SESSION_TOKEN;
+if (import.meta.env.VITE_REQUEST_TIMEOUT) input("timeout").value = import.meta.env.VITE_REQUEST_TIMEOUT;
+if (import.meta.env.VITE_TRACKING_URL) input("trackingUrl").value = import.meta.env.VITE_TRACKING_URL;
 let busy = false;
 async function run(fn: () => Promise<void>) {
   if (busy) return;
@@ -57,13 +216,24 @@ async function show(next: Bundle, title: string) {
   cleanup?.();
   reviewing(false);
   const warnings = new Set<string>();
-  cleanup = await play(
+  el("trackStatus").textContent = "";
+  el("track").textContent = "Track";
+  el("recalibrate").hidden = true;
+  const session = await play(
     game,
     next.scene,
     next.files,
     (text) => (el("hint").textContent = text),
     warnings,
+    (text) => {
+      el("trackStatus").textContent = text;
+      const connected = tracking?.isConnected() ?? false;
+      el("track").textContent = connected ? "Stop tracking" : "Track";
+      el("recalibrate").hidden = !connected;
+    },
   );
+  cleanup = session.cleanup;
+  tracking = session.tracking;
   bundle = next;
   el("title").textContent = title;
   status(
@@ -72,6 +242,55 @@ async function show(next: Bundle, title: string) {
       : "",
   );
 }
+async function loadCameras() {
+  const url = input("trackingUrl").value.trim();
+  if (!url) return;
+  try {
+    const api = new TrackingService(url);
+    const { cameras } = await api.cameras();
+    if (!cameras.length) return;
+    const prev = cameraSelect.value;
+    cameraSelect.replaceChildren(
+      ...cameras.map((c) => new Option(c.name, String(c.index))),
+    );
+    if (cameras.some((c) => String(c.index) === prev)) {
+      cameraSelect.value = prev;
+    }
+  } catch {
+    /* keep default option until user connects */
+  }
+}
+void loadCameras();
+input("trackingUrl").addEventListener("change", () => void loadCameras());
+
+el("track").onclick = () =>
+  run(async () => {
+    if (!tracking) return;
+    if (tracking.isConnected()) {
+      tracking.disconnect();
+      videoEl.removeAttribute("src");
+      await trackingApi?.stop();
+      void loadCameras();
+      return;
+    }
+    const url = input("trackingUrl").value.trim();
+    if (!url) {
+      dialog.showModal();
+      status(
+        "Set Tracking Service URL in Connection settings to start human tracking.",
+      );
+      return;
+    }
+    trackingApi = new TrackingService(url);
+    el("trackStatus").textContent = "Starting tracker…";
+    const camera = Number(cameraSelect.value) || 0;
+    const state = await trackingApi.start({ camera });
+    if (!state.running || !state.ws_url)
+      throw Error(state.error || "Tracking service did not return a WebSocket URL.");
+    videoSession++;
+    tracking.connect(state.ws_url);
+  });
+el("recalibrate").onclick = () => tracking?.recalibrate();
 el("settings").onclick = () => dialog.showModal();
 el("save").onclick = () => pack(bundle);
 el("open").onclick = () => input("archive").click();

@@ -134,3 +134,73 @@ export class Service {
     return { scene, files };
   }
 }
+
+export class TrackingService {
+  private base: string;
+  constructor(
+    base: string,
+    private timeout = 15,
+  ) {
+    const url = new URL(base);
+    if (
+      !["https:", "http:"].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      !Number.isFinite(timeout) ||
+      !(timeout > 0)
+    )
+      throw Error("Enter a valid tracking service URL.");
+    this.base = base.replace(/\/+$/, "");
+  }
+  private async request<T>(
+    path: string,
+    method: "GET" | "POST",
+    body?: object,
+  ): Promise<T> {
+    const response = await fetch(this.base + path, {
+      method,
+      signal: AbortSignal.timeout(this.timeout * 1000),
+      redirect: "error",
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    }).catch((cause: unknown) => {
+      throw new Error(
+        `${method} ${path} failed. Check the tracking service URL and make sure it is running. ${String(cause)}`,
+        { cause },
+      );
+    });
+    if (!response.ok)
+      throw Error(response.status + " " + (await response.text()));
+    return (await response.json()) as T;
+  }
+  status() {
+    return this.request<components["schemas"]["TrackingStatus"]>(
+      "/tracking/status",
+      "GET",
+    );
+  }
+  start(config?: components["schemas"]["TrackingConfig"]) {
+    return this.request<components["schemas"]["TrackingStatus"]>(
+      "/tracking/start",
+      "POST",
+      config,
+    );
+  }
+  stop() {
+    return this.request<components["schemas"]["TrackingStatus"]>(
+      "/tracking/stop",
+      "POST",
+    );
+  }
+  cameras() {
+    return this.request<components["schemas"]["CamerasResponse"]>(
+      "/tracking/cameras",
+      "GET",
+    );
+  }
+  videoUrl() {
+    return `${this.base}/tracking/video`;
+  }
+}

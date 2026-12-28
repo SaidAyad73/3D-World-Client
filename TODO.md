@@ -1,0 +1,1 @@
+- Handle webcam/camera capture in the client instead of relying on local OpenCV `cv2.VideoCapture` in the tracking script.

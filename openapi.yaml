@@ -465,6 +465,132 @@
           }
         }
       }
+    },
+    "/tracking/status": {
+      "get": {
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Current local tracking worker status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackingStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tracking/start": {
+      "post": {
+        "security": [],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrackingConfig"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Tracking started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackingStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tracking/stop": {
+      "post": {
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Tracking stopped",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackingStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tracking/cameras": {
+      "get": {
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Available local camera indices",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CamerasResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tracking/video": {
+      "get": {
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Mirrored MJPEG camera stream aligned with landmarks",
+            "content": {
+              "multipart/x-mixed-replace": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -769,6 +895,127 @@
           "label",
           "size",
           "units"
+        ]
+      },
+      "TrackingConfig": {
+        "type": "object",
+        "properties": {
+          "camera": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "ws_host": {
+            "type": "string"
+          },
+          "ws_port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "landmarks_every": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "min_conf": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "fast",
+              "safe"
+            ]
+          },
+          "move_mode": {
+            "type": "string",
+            "enum": [
+              "lean",
+              "v36-lean",
+              "v35-lean",
+              "legacy-lean",
+              "displacement"
+            ]
+          },
+          "gesture_mode": {
+            "type": "string",
+            "enum": [
+              "hybrid",
+              "v37",
+              "v36"
+            ]
+          },
+          "hand_roi": {
+            "type": "boolean"
+          },
+          "adaptive_hand_roi": {
+            "type": "boolean"
+          },
+          "legacy_contract": {
+            "type": "boolean"
+          }
+        }
+      },
+      "TrackingStatus": {
+        "type": "object",
+        "properties": {
+          "running": {
+            "type": "boolean"
+          },
+          "ws_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "running"
+        ]
+      },
+      "CameraInfo": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "name"
+        ]
+      },
+      "CamerasResponse": {
+        "type": "object",
+        "properties": {
+          "cameras": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CameraInfo"
+            }
+          }
+        },
+        "required": [
+          "cameras"
         ]
       },
       "Upload": {

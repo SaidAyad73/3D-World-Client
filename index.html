@@ -71,12 +71,34 @@
       </aside>
       <article>
         <div class="bar">
-          <small id="title">SAMPLE SCENE</small
-          ><button id="save">Save ZIP</button>
+          <small id="title">SAMPLE SCENE</small>
+          <span id="trackStatus"></span>
+          <select id="cameraSelect" aria-label="Camera device">
+            <option value="0">Camera 0</option>
+          </select>
+          <button id="recalibrate" hidden>Recalibrate</button>
+          <button id="track">Track</button>
+          <button id="save">Save ZIP</button>
         </div>
         <div class="stage">
           <canvas id="game" tabindex="0"></canvas
           ><canvas id="mask" hidden></canvas>
+          <div id="trackMonitor" hidden>
+            <div class="monitorFrame">
+              <img id="trackVideo" alt="Camera preview" />
+              <svg id="trackSkeleton" viewBox="0 0 640 480" aria-label="Tracking preview"></svg>
+            </div>
+            <span id="trackMonitorLabel">Waiting for camera</span>
+            <ol id="calGuide" aria-label="Calibration guide">
+              <li id="calStep1">Step back until shoulders and hips are visible</li>
+              <li id="calStep2">Face the camera squarely</li>
+              <li id="calStep3">Stand upright and hold still</li>
+            </ol>
+            <div id="calBar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div id="calBarFill"></div>
+            </div>
+            <p id="calCue"></p>
+          </div>
           <div id="cross"></div>
           <span id="hint"></span>
         </div>
@@ -94,22 +116,25 @@
           >Server URL<input
             id="url"
             type="url"
-            required
             placeholder="HTTPS address"
         /></label>
         <label
           >Session token<input
             type="password"
             id="token"
-            required
             autocomplete="off"
         /></label>
         <label
           >Request timeout in seconds<input
             type="number"
             id="timeout"
-            required
             min="1"
+        /></label>
+        <label
+          >Tracking Service URL<input
+            id="trackingUrl"
+            type="url"
+            placeholder="http://127.0.0.1:8766"
         /></label>
         <p>
           These settings last until you close or reload the page. Local scenes

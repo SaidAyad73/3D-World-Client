@@ -6,7 +6,9 @@ dist/
 __pycache__/
 .pytest_cache/
 *.glb
+!public/assets/mixamo.glb
 *.zip
+*.rar
 *.mp4
 *.safetensors
 *.pt

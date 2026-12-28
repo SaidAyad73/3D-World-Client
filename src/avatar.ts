@@ -1,82 +1,314 @@
 import * as T from 'three'
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { loadAvatar } from './avatar_rig/avatarRuntime.js'
+import { Member5Session } from './avatar_rig/member5.js'
+import { LiveSocket } from './avatar_rig/liveSocket.js'
 
-// Joint origins use MediaPipe Pose landmark indices. Forward is local -Z.
-export function createAvatar() {
-  const root = new T.Group()
-  const landmarks = new Map<number, T.Group>()
-  const fabric = new T.MeshStandardMaterial({ color: '#1e3948', roughness: 0.86 })
-  const jacket = new T.MeshStandardMaterial({ color: '#d76a39', roughness: 0.78 })
-  const trim = new T.MeshStandardMaterial({ color: '#e6e2d9' })
-  const skin = new T.MeshStandardMaterial({ color: '#b97755' })
-  const hair = new T.MeshStandardMaterial({ color: '#28211f' })
+export interface TrackingInput {
+  moveX: number
+  moveZ: number
+  grabbing: boolean
+  active: boolean
+  calibrated: boolean
+}
 
-  function joint(parent: T.Object3D, x: number, y: number, z: number, index?: number) {
-    const pivot = new T.Group()
-    pivot.position.set(x, y, z)
-    parent.add(pivot)
-    if (index !== undefined) landmarks.set(index, pivot)
-    return pivot
-  }
+export interface TrackingMonitorSnapshot {
+  connected: boolean
+  inFrame: boolean
+  orientationConfirmed: boolean
+  mismatch: boolean
+  calibrationSamples: number
+  calibrationTarget: number
+  calibrated: boolean
+  leftHand: boolean
+  rightHand: boolean
+  label: string
+  level: 'idle' | 'warn' | 'ok'
+  width: number
+  height: number
+  keypoints: number[][] | null
+  hands: { left: { x: number; y: number; z: number }[]; right: { x: number; y: number; z: number }[] } | null
+}
 
-  function part(parent: T.Object3D, material: T.Material, w: number, h: number,
-                d: number, y: number, z = 0) {
-    const mesh = new T.Mesh(new RoundedBoxGeometry(w, h, d, 3, Math.min(w,h,d) * 0.4), material)
-    mesh.position.set(0, y, z)
-    mesh.castShadow = true
-    parent.add(mesh)
-    return mesh
-  }
+export interface TrackingController {
+  connect: (url: string) => void
+  disconnect: () => void
+  recalibrate: () => void
+  isConnected: () => boolean
+  getMonitor: () => TrackingMonitorSnapshot
+}
 
-  const body = joint(root, 0, 0.87, 0)
-  part(body, fabric, 0.35, 0.2, 0.23, 0.02)
-  part(body, jacket, 0.425, 0.52, 0.27, 0.27)
-  part(body, fabric, 0.37, 0.1, 0.26, 0.075)
-  part(body, trim, 0.3, 0.105, 0.28, 0.49)
-  const head = joint(body, 0, 0.53, 0)
-  part(head, skin, 0.245, 0.29, 0.245, 0.14)
-  part(head, hair, 0.262, 0.19, 0.255, 0.225, 0.015)
-  part(head, hair, 0.22, 0.17, 0.09, 0.145, 0.09)
-  part(joint(head, 0, 0.12, -0.12, 0), skin, 0.04, 0.045, 0.04, 0)
-  // Small canvas pack with a flap and two webbing straps.
-  part(body, fabric, 0.29, 0.33, 0.145, 0.285, 0.14)
-  part(body, trim, 0.245, 0.09, 0.04, 0.36, 0.204)
+interface LandmarkFrame {
+  worldKeypoints: number[][] | null
+  keypoints: number[][]
+  bodyDetected: boolean
+  image?: { width: number; height: number }
+  hands?: { left: { x: number; y: number; z: number }[]; right: { x: number; y: number; z: number }[] }
+}
 
-  const sides = [-1, 1].map((side, i) => {
-    part(joint(body, side * 0.145, 0.41, 0.11), fabric, 0.05, 0.21, 0.085, 0)
-    const hip = joint(body, side * 0.096, 0, 0, 23 + i)
-    part(hip, fabric, 0.16, 0.44, 0.18, -0.19)
-    const knee = joint(hip, 0, -0.385, 0, 25 + i)
-    part(knee, fabric, 0.135, 0.405, 0.15, -0.18)
-    const ankle = joint(knee, 0, -0.38, 0, 27 + i)
-    part(ankle, trim, 0.15, 0.133, 0.265, -0.038, -0.05)
-    joint(ankle, 0, -0.08, 0.08, 29 + i)
-    joint(ankle, 0, -0.08, -0.18, 31 + i)
-    const shoulder = joint(body, side * 0.247, 0.435, 0, 11 + i)
-    part(shoulder, jacket, 0.142, 0.34, 0.158, -0.132)
-    const elbow = joint(shoulder, 0, -0.286, 0, 13 + i)
-    part(elbow, jacket, 0.126, 0.257, 0.134, -0.105)
-    part(elbow, trim, 0.125, 0.063, 0.136, -0.214)
-    const wrist = joint(elbow, 0, -0.255, 0, 15 + i)
-    part(wrist, skin, 0.103, 0.15, 0.12, -0.035)
-    return { side, hip, knee, shoulder, elbow }
-  })
+const COCO_LEFT_SHOULDER = 5
+const COCO_RIGHT_SHOULDER = 6
+const COCO_LEFT_HIP = 11
+const COCO_RIGHT_HIP = 12
+const MIN_VISIBILITY = 0.5
+const CALIBRATION_SAMPLES = 8
+const WORLD_DEADZONE = 0.035
+const WORLD_FULL_LEAN = 0.14
+const IMAGE_DEADZONE = 0.025
+const IMAGE_FULL_LEAN = 0.1
+const POSE_FRESH_MS = 750
 
-  let phase = 0, walk = 0, reach = 0, throwTime = 0
-  function update(dt: number, speed: number, pitch: number, holding: boolean) {
-    walk = T.MathUtils.damp(walk, Math.min(1, speed / 1.8), 14, dt)
-    phase += dt * (6 + speed * 1.5)
-    throwTime = Math.max(0, throwTime - dt)
-    reach = T.MathUtils.damp(reach, holding || throwTime > 0 ? 1 : 0, 18, dt)
-    body.position.y = 0.87 + 0.036 * Math.abs(Math.sin(phase)) * walk
-    head.rotation.x = pitch * 0.5
-    for (const { side, hip, knee, shoulder, elbow } of sides) {
-      const stride = side * Math.sin(phase) * walk
-      hip.rotation.x = stride * 0.56 + 0.1 * walk
-      knee.rotation.x = Math.min(0, side * Math.cos(phase)) * walk * 0.66
-      shoulder.rotation.x = T.MathUtils.lerp(-stride * 0.47, 1.25 + pitch, reach)
-      elbow.rotation.x = throwTime > 0 ? 0.15 : 0.18 + 0.49 * reach
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v))
+}
+
+function shapeAxis(value: number, deadzone: number, full: number): number {
+  const mag = Math.abs(value)
+  if (mag <= deadzone) return 0
+  return Math.sign(value) * clamp((mag - deadzone) / (full - deadzone), 0, 1)
+}
+
+function torsoOffset(frame: LandmarkFrame | null): { x: number; z: number; world: boolean } | null {
+  if (!frame || !frame.bodyDetected) return null
+
+  const world = frame.worldKeypoints
+  if (world) {
+    const ls = world[COCO_LEFT_SHOULDER]
+    const rs = world[COCO_RIGHT_SHOULDER]
+    const lh = world[COCO_LEFT_HIP]
+    const rh = world[COCO_RIGHT_HIP]
+    if (ls && rs && lh && rh && Math.min(ls[3], rs[3], lh[3], rh[3]) >= MIN_VISIBILITY) {
+      const shoulderX = (ls[0] + rs[0]) * 0.5
+      const shoulderZ = (ls[2] + rs[2]) * 0.5
+      const hipX = (lh[0] + rh[0]) * 0.5
+      const hipZ = (lh[2] + rh[2]) * 0.5
+      return { x: shoulderX - hipX, z: shoulderZ - hipZ, world: true }
     }
   }
-  return { root, landmarks, update, throwObject: () => { throwTime = 0.18 } }
+
+  const img = frame.keypoints
+  const ls = img[COCO_LEFT_SHOULDER]
+  const rs = img[COCO_RIGHT_SHOULDER]
+  const lh = img[COCO_LEFT_HIP]
+  const rh = img[COCO_RIGHT_HIP]
+  if (ls && rs && lh && rh && Math.min(ls[2], rs[2], lh[2], rh[2]) >= MIN_VISIBILITY) {
+    const shoulderX = (ls[0] + rs[0]) * 0.5
+    const hipX = (lh[0] + rh[0]) * 0.5
+    return { x: -(shoulderX - hipX), z: 0, world: false }
+  }
+
+  return null
+}
+
+export async function createAvatar(
+  assetUrl = `${import.meta.env.BASE_URL}assets/mixamo.glb`,
+  onTrackingStatus?: (status: string) => void,
+) {
+  const runtime = await loadAvatar(assetUrl)
+  runtime.root.traverse((node: T.Object3D) => {
+    if (node instanceof T.Mesh) {
+      node.castShadow = true
+      node.receiveShadow = true
+    }
+  })
+
+  // Mixamo GLB faces +Z; client world forward is -Z.
+  const root = new T.Group()
+  runtime.root.rotation.y = Math.PI
+  root.add(runtime.root)
+
+  const session = new Member5Session(runtime, { width: 640, height: 480, mirrored: true })
+  let connected = false
+  let lastLandmarksAt = -Infinity
+  let throwTime = 0
+
+  // Relative torso baseline for landmark-driven movement.
+  let neutralSamples: { x: number; z: number; world: boolean }[] = []
+  let neutral: { x: number; z: number; world: boolean } | null = null
+
+  function resetBaseline() {
+    neutralSamples = []
+    neutral = null
+  }
+
+  function updateBaseline(offset: { x: number; z: number; world: boolean }) {
+    if (neutral && neutral.world !== offset.world) {
+      resetBaseline()
+    }
+    if (neutral) return
+    neutralSamples.push(offset)
+    if (neutralSamples.length >= CALIBRATION_SAMPLES) {
+      const sameSpace = neutralSamples.filter(s => s.world === offset.world)
+      const count = sameSpace.length || 1
+      neutral = {
+        x: sameSpace.reduce((sum, s) => sum + s.x, 0) / count,
+        z: sameSpace.reduce((sum, s) => sum + s.z, 0) / count,
+        world: offset.world,
+      }
+      onTrackingStatus?.('Tracking ready (calibrated)')
+    } else {
+      onTrackingStatus?.(`Calibrating ${neutralSamples.length}/${CALIBRATION_SAMPLES}`)
+    }
+  }
+
+  const socket = new LiveSocket({
+    onMessage: (message: unknown) => {
+      const now = performance.now()
+      const accepted = session.accept(message, now)
+      if (!accepted) return
+      const msg = message as { type?: string }
+      if (msg.type === 'landmarks') {
+        lastLandmarksAt = now
+        const offset = torsoOffset(session.lastLandmarks as LandmarkFrame | null)
+        if (offset && session.calibrator.confirmed && !session.calibrator.mismatch) {
+          updateBaseline(offset)
+        }
+      }
+    },
+    onStatus: (status: string) => {
+      connected = status === 'Connected'
+      if (!connected && (status === 'Disconnected' || status.startsWith('Connection error'))) {
+        session.reset()
+        resetBaseline()
+        lastLandmarksAt = -Infinity
+      }
+      onTrackingStatus?.(status)
+    },
+  })
+
+  function getTrackingInput(): TrackingInput {
+    const now = performance.now()
+    const freshPose = connected && now - lastLandmarksAt <= POSE_FRESH_MS
+    const ctrl = session.lastControl as
+      | { action: string; grabbing: boolean; tracking_ok: boolean; direction: { x: number; y: number; z: number } }
+      | null
+
+    if (!connected || (!freshPose && !ctrl)) {
+      return { moveX: 0, moveZ: 0, grabbing: false, active: false, calibrated: false }
+    }
+
+    const offset = freshPose ? torsoOffset(session.lastLandmarks as LandmarkFrame | null) : null
+    let moveX = 0
+    let moveZ = 0
+
+    if (offset && neutral && offset.world === neutral.world) {
+      const dead = offset.world ? WORLD_DEADZONE : IMAGE_DEADZONE
+      const full = offset.world ? WORLD_FULL_LEAN : IMAGE_FULL_LEAN
+      // Avatar-local world basis: +X is avatar left, +Z is toward camera (back).
+      // Client drive basis: +X is right, -Z is forward.
+      moveX = shapeAxis(-(offset.x - neutral.x), dead, full)
+      moveZ = shapeAxis(offset.z - neutral.z, dead, full)
+    } else if (ctrl && ctrl.tracking_ok) {
+      moveX = clamp(ctrl.direction.x, -1, 1)
+      moveZ = clamp(-ctrl.direction.z, -1, 1)
+    }
+
+    const grabbing = Boolean(ctrl && ctrl.action !== 'release' && ctrl.grabbing)
+    return {
+      moveX,
+      moveZ,
+      grabbing,
+      active: true,
+      calibrated: neutral !== null,
+    }
+  }
+
+  function update(dt: number, speed: number, _pitch: number, holding: boolean) {
+    throwTime = Math.max(0, throwTime - dt)
+    const now = performance.now()
+    const freshPose = connected && now - lastLandmarksAt <= POSE_FRESH_MS
+
+    if (connected) {
+      session.tick(now)
+      if (!freshPose && !session.lastControl) {
+        runtime.setState(holding ? 'grab' : speed > 0.12 ? 'move' : 'idle', 'Right')
+      }
+    } else if (throwTime > 0) {
+      runtime.setState('interact', 'Right')
+    } else {
+      runtime.setState(holding ? 'grab' : speed > 0.12 ? 'move' : 'idle', 'Right')
+    }
+
+    runtime.update(dt)
+  }
+
+  function getMonitor(): TrackingMonitorSnapshot {
+    const now = performance.now()
+    const fresh = connected && now - lastLandmarksAt <= POSE_FRESH_MS
+    const frame = fresh ? (session.lastLandmarks as LandmarkFrame | null) : null
+    const inFrame = Boolean(frame?.bodyDetected)
+    const leftHand = Boolean(frame?.hands?.left?.length === 21)
+    const rightHand = Boolean(frame?.hands?.right?.length === 21)
+    const width = frame?.image?.width || 640
+    const height = frame?.image?.height || 480
+
+    let label = 'Disconnected'
+    let level: 'idle' | 'warn' | 'ok' = 'idle'
+    if (connected) {
+      if (!fresh) {
+        label = 'Waiting for camera'
+        level = 'warn'
+      } else if (!inFrame) {
+        label = 'Not in frame'
+        level = 'warn'
+      } else if (session.calibrator.mismatch) {
+        label = 'Side mismatch'
+        level = 'warn'
+      } else if (!session.calibrator.confirmed) {
+        label = session.calibrator.status ?? 'Face camera to calibrate'
+        level = 'warn'
+      } else if (!neutral) {
+        label = `Calibrating ${neutralSamples.length}/${CALIBRATION_SAMPLES}`
+        level = 'warn'
+      } else {
+        const hands = leftHand && rightHand ? 'L+R' : leftHand ? 'L' : rightHand ? 'R' : 'no hands'
+        label = `In frame · ${hands}`
+        level = 'ok'
+      }
+    }
+
+    return {
+      connected,
+      inFrame,
+      orientationConfirmed: Boolean(session.calibrator.confirmed && !session.calibrator.mismatch),
+      mismatch: Boolean(session.calibrator.mismatch),
+      calibrationSamples: neutral ? CALIBRATION_SAMPLES : neutralSamples.length,
+      calibrationTarget: CALIBRATION_SAMPLES,
+      calibrated: neutral !== null,
+      leftHand,
+      rightHand,
+      label,
+      level,
+      width,
+      height,
+      keypoints: inFrame && frame ? frame.keypoints : null,
+      hands: frame?.hands ?? null,
+    }
+  }
+
+  const tracking: TrackingController = {
+    connect: (url: string) => socket.connect(url),
+    disconnect: () => socket.disconnect(),
+    recalibrate: () => {
+      resetBaseline()
+      session.configure({ width: 640, height: 480, mirrored: true })
+      onTrackingStatus?.('Face camera to recalibrate')
+    },
+    isConnected: () => connected,
+    getMonitor,
+  }
+
+  return {
+    root,
+    runtime,
+    tracking,
+    getTrackingInput,
+    update,
+    throwObject: () => {
+      throwTime = 0.25
+    },
+    dispose: () => {
+      socket.disconnect()
+      session.reset()
+    },
+  }
 }
