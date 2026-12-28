@@ -26,7 +26,7 @@ param(
     [string]$ServerDir = "",
     [string]$ServerEnvFile = "",
     [string]$RemoteDir = "",
-    [int]$LaunchTimeoutSeconds = 300,
+    [int]$LaunchTimeoutSeconds = 900,
     [switch]$SkipClient
 )
 
