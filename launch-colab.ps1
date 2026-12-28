@@ -84,9 +84,14 @@ if (-not $ServerRepoUrl -and $ServerDirResolved) {
 if (-not $ServerRepoUrl) {
     throw "Set COLAB_SERVER_REPO (or pass -ServerRepoUrl) with the server git repository URL."
 }
-if (-not $ServerEnvFile -and $ServerDirResolved) {
-    $candidateEnv = Join-Path $ServerDirResolved ".env"
-    if (Test-Path -LiteralPath $candidateEnv) { $ServerEnvFile = $candidateEnv }
+if (-not $ServerEnvFile) {
+    $clientServerEnv = Join-Path $clientDir "server.env"
+    if (Test-Path -LiteralPath $clientServerEnv) {
+        $ServerEnvFile = $clientServerEnv
+    } elseif ($ServerDirResolved) {
+        $candidateEnv = Join-Path $ServerDirResolved ".env"
+        if (Test-Path -LiteralPath $candidateEnv) { $ServerEnvFile = $candidateEnv }
+    }
 }
 $serverEnv = if ($ServerEnvFile) { Import-DotEnv $ServerEnvFile } else { @{} }
 $sessionToken = Resolve-Setting "" "VITE_SESSION_TOKEN" $clientEnv (Resolve-Setting "" "SESSION_TOKEN" $serverEnv "")

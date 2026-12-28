@@ -1,5 +1,7 @@
 .env*
 !.env.example
+server.env
+!server.env.example
 node_modules/
 dist/
 .venv/
