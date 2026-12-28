@@ -322,21 +322,11 @@ subprocess.run(['pkill', '-f', 'cloudflared tunnel'], check=False)
 url_file = Path('/content/3d_world_tunnel_url.txt')
 url_file.unlink(missing_ok=True)
 
-subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', '-r', str(remote_dir / 'requirements.txt')], check=True)
-import importlib.util
-if importlib.util.find_spec('vggt') is None:
-    subprocess.run([
-        sys.executable, '-m', 'pip', 'install', '-q', '--no-deps',
-        'vggt @ git+https://github.com/facebookresearch/vggt.git@a288dd0f14786c93483e45524328726ab7b1b4ce',
-    ], check=True)
-    subprocess.run([
-        sys.executable, '-m', 'pip', 'install', '-q',
-        'einops', 'safetensors', 'huggingface-hub', 'iopath', 'transformers',
-    ], check=True)
+subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'python-dotenv'], check=True)
 
 server_log = open('/content/3d_world_server.log', 'wb')
 server_proc = subprocess.Popen(
-    [sys.executable, str(remote_dir / 'launch.py'), '--skip-install'],
+    [sys.executable, str(remote_dir / 'launch.py')],
     cwd=str(remote_dir),
     stdout=server_log,
     stderr=subprocess.STDOUT,
