@@ -419,29 +419,35 @@ remote_code = (
 )
 
 async def trigger():
-    async with websockets.connect(
-        ws_url, additional_headers=headers, origin=url, ping_interval=None, max_size=None
-    ) as ws:
-        msg_id = str(uuid.uuid4())
-        await ws.send(json.dumps({
-            "channel": "shell",
-            "header": {"msg_id": msg_id, "username": "launcher", "session": session_uuid, "msg_type": "execute_request", "version": "5.3"},
-            "parent_header": {},
-            "metadata": {},
-            "content": {"code": remote_code, "silent": False, "store_history": False},
-            "buffers": [],
-        }))
-        while True:
-            raw_msg = await ws.recv()
-            if isinstance(raw_msg, bytes):
-                continue
-            msg = json.loads(raw_msg)
-            if msg.get("parent_header", {}).get("msg_id") != msg_id:
-                continue
-            if msg.get("msg_type") == "execute_reply":
-                if msg["content"].get("status") != "ok":
-                    raise RuntimeError(str(msg["content"]))
-                return
+    for attempt in range(3):
+        try:
+            async with websockets.connect(
+                ws_url, additional_headers=headers, origin=url, ping_interval=None, max_size=None, open_timeout=30
+            ) as ws:
+                msg_id = str(uuid.uuid4())
+                await ws.send(json.dumps({
+                    "channel": "shell",
+                    "header": {"msg_id": msg_id, "username": "launcher", "session": session_uuid, "msg_type": "execute_request", "version": "5.3"},
+                    "parent_header": {},
+                    "metadata": {},
+                    "content": {"code": remote_code, "silent": False, "store_history": False},
+                    "buffers": [],
+                }))
+                while True:
+                    raw_msg = await ws.recv()
+                    if isinstance(raw_msg, bytes):
+                        continue
+                    msg = json.loads(raw_msg)
+                    if msg.get("parent_header", {}).get("msg_id") != msg_id:
+                        continue
+                    if msg.get("msg_type") == "execute_reply":
+                        if msg["content"].get("status") != "ok":
+                            raise RuntimeError(str(msg["content"]))
+                        return
+        except (TimeoutError, OSError, websockets.WebSocketException):
+            if attempt == 2:
+                raise
+            await asyncio.sleep(2)
 
 asyncio.run(trigger())
 
