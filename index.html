@@ -9,64 +9,148 @@
   </head>
   <body>
     <header>
-      <strong
-        ><svg
-          viewBox="0 0 32 32"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          aria-hidden="true"
-        >
-          <path
-            d="M3 9 16 2 29 9V23L16 30 3 23ZM3 9 16 16 29 9M16 16V30M9 26V13L22 6"
-          /></svg
-        >3D</strong
-      ><span>Scene studio</span><button id="settings">Connection</button>
+      <strong>
+        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M3 9 16 2 29 9V23L16 30 3 23ZM3 9 16 16 29 9M16 16V30M9 26V13L22 6" />
+        </svg>3D
+      </strong>
+      <span>Scene studio</span>
     </header>
     <main>
       <aside>
         <section id="home">
           <small>RECONSTRUCTION</small>
           <h1>Bring a scene<br />into play.</h1>
-          <p>
-            Build a 3D space from photos or a video. Choose the objects you want
-            to keep, then explore.
-          </p>
-          <label id="upload"
-            ><input type="file" id="media" accept="image/*,video/*" multiple />
-            <svg
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              fill="none"
-              stroke-width="1.5"
-            >
+          <p>Build a 3D space from photos or a video. Choose the objects you want to keep, refine masks and physics, then explore.</p>
+          <label id="upload">
+            <input type="file" id="media" accept="image/*,video/*" multiple />
+            <svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.5">
               <path d="M4 15v5h16v-5M12 16V3m-6 6 6-6 6 6" />
             </svg>
-            <b id="choice">Choose photos or a video</b
-            ><span>Drop files here or browse</span></label
-          >
+            <b id="choice">Choose photos or a video</b>
+            <span>Drop files here or browse</span>
+          </label>
           <button class="primary" id="build">Start reconstruction</button>
           <div class="rule">or</div>
-          <button id="open">Open local scene</button
-          ><input hidden type="file" id="archive" accept=".zip" />
+          <button id="open">Open local scene</button>
+          <input hidden type="file" id="archive" accept=".zip" />
         </section>
+
+        <section id="buildTracker" class="card" hidden aria-live="polite">
+          <div class="rowBetween">
+            <small id="buildPhase">BUILDING</small>
+            <span id="buildElapsed" class="mono">0.0s</span>
+          </div>
+          <div class="progressBar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="buildBar">
+            <div id="buildBarFill"></div>
+          </div>
+          <ol id="stageList" class="stageSteps">
+            <li data-step="decode">Upload and frame decode</li>
+            <li data-step="geometry">Multi-view 3D geometry (VGGT)</li>
+            <li data-step="segmentation">Instance segmentation (SAM 3)</li>
+            <li data-step="objects">3D object meshes (SAM 3D) <em id="stageObjectsDetail"></em></li>
+            <li data-step="assembly">Scene assembly and physics <em id="stageAssemblyDetail"></em></li>
+          </ol>
+          <span id="buildJobMeta" class="muted"></span>
+        </section>
+
         <section id="review" hidden>
           <small>OBJECT REVIEW</small>
-          <h2>Choose objects</h2>
-          <p>
-            Uncheck objects to skip them. Select a name to edit the mask. Name
-            objects to improve physics estimates.
-          </p>
+          <h2>Refine masks &amp; physics</h2>
+          <p>Toggle objects to keep, refine masks by box, click, or text prompt, and tune physical attributes.</p>
           <select id="frame" aria-label="Source frame"></select>
+          <div class="inlineRow">
+            <input id="textPrompt" type="text" placeholder="Add by text (e.g. cushion, mug)" aria-label="Text segmentation prompt" />
+            <button id="addByText" type="button">Find</button>
+          </div>
           <div id="objects"></div>
-          <select id="tool" aria-label="Mask editing tool">
-            <option value="add">Draw box to add</option>
-            <option value="positive">Click to include</option>
-            <option value="negative">Click to exclude</option>
-          </select>
-          <button class="primary" id="finish">Build selected objects</button
-          ><button id="cancel">Cancel review</button>
+          <div class="inlineRow">
+            <select id="tool" aria-label="Mask editing tool">
+              <option value="add">Draw box to add</option>
+              <option value="positive">Click to include (+)</option>
+              <option value="negative">Click to exclude (-)</option>
+            </select>
+            <button id="undoMask" type="button" title="Undo last mask edit">Undo</button>
+            <button id="deleteCand" type="button" title="Remove active object">Remove</button>
+          </div>
+
+          <div id="candPhysicsBox" class="card" hidden>
+            <div class="rowBetween">
+              <small>OBJECT PHYSICS</small>
+              <button id="candEstimate" type="button" class="miniBtn">Estimate (AI)</button>
+            </div>
+            <div class="grid2">
+              <label>Mode
+                <select id="candPhysMode">
+                  <option value="auto">Auto (Gemini)</option>
+                  <option value="custom">Manual override</option>
+                </select>
+              </label>
+              <label>Material
+                <input id="candMaterial" type="text" placeholder="wood, fabric..." maxlength="100" />
+              </label>
+            </div>
+            <div id="candPhysFields" class="grid2" hidden>
+              <label>Body
+                <select id="candBodyType">
+                  <option value="dynamic">Dynamic (movable)</option>
+                  <option value="fixed">Fixed (static)</option>
+                </select>
+              </label>
+              <label>Mass (kg)
+                <input id="candMass" type="number" min="0.01" step="0.1" value="1.0" />
+              </label>
+              <label>Friction
+                <input id="candFriction" type="number" min="0" max="5" step="0.05" value="0.5" />
+              </label>
+              <label>Bounce (0-1)
+                <input id="candRestitution" type="number" min="0" max="1" step="0.05" value="0.1" />
+              </label>
+            </div>
+          </div>
+
+          <button class="primary" id="finish">Build selected objects</button>
+          <button id="cancel">Cancel review</button>
         </section>
+
+        <section id="physicsPanel" hidden>
+          <div class="rowBetween">
+            <small>SCENE PHYSICS</small>
+            <button id="closePhysics" type="button" class="miniBtn">Back</button>
+          </div>
+          <h2>Physics attributes</h2>
+          <p>Adjust rigid body mass, friction, and bounce for any scene object or re-estimate with Gemini.</p>
+          <label>Scene object
+            <select id="physSelect" aria-label="Scene object"></select>
+          </label>
+          <div class="grid2">
+            <label>Label
+              <input id="physLabel" type="text" maxlength="100" />
+            </label>
+            <label>Material clue
+              <input id="physMaterial" type="text" placeholder="ceramic, wood..." maxlength="100" />
+            </label>
+            <label>Body type
+              <select id="physBodyType">
+                <option value="dynamic">Dynamic (movable)</option>
+                <option value="fixed">Fixed (static)</option>
+              </select>
+            </label>
+            <label>Mass (kg)
+              <input id="physMass" type="number" min="0.01" step="0.1" />
+            </label>
+            <label>Friction
+              <input id="physFriction" type="number" min="0" max="5" step="0.05" />
+            </label>
+            <label>Bounce (0-1)
+              <input id="physRestitution" type="number" min="0" max="1" step="0.05" />
+            </label>
+          </div>
+          <span id="physMeta" class="muted"></span>
+          <button id="physEstimate" type="button">Estimate with Gemini</button>
+          <button class="primary" id="physApply" type="button">Apply to scene</button>
+        </section>
+
         <output id="progress" role="status"></output>
       </aside>
       <article>
@@ -78,11 +162,12 @@
           </select>
           <button id="recalibrate" hidden>Recalibrate</button>
           <button id="track">Track</button>
+          <button id="physicsBtn">Physics</button>
           <button id="save">Save ZIP</button>
         </div>
         <div class="stage">
-          <canvas id="game" tabindex="0"></canvas
-          ><canvas id="mask" hidden></canvas>
+          <canvas id="game" tabindex="0"></canvas>
+          <canvas id="mask" hidden></canvas>
           <div id="trackMonitor" hidden>
             <div class="monitorFrame">
               <img id="trackVideo" alt="Camera preview" />
@@ -103,47 +188,10 @@
           <span id="hint"></span>
         </div>
         <footer id="keys">
-          <kbd>WASD</kbd> Move <kbd>E</kbd> Grab / drop <kbd>Click</kbd> Throw
-          <kbd>Esc</kbd> Release mouse
+          <kbd>WASD</kbd> Move <kbd>E</kbd> Grab / drop <kbd>Click</kbd> Throw <kbd>Esc</kbd> Release mouse
         </footer>
       </article>
     </main>
-    <dialog>
-      <form method="dialog">
-        <small>RECONSTRUCTION</small>
-        <h2>Server connection</h2>
-        <label
-          >Server URL<input
-            id="url"
-            type="url"
-            placeholder="HTTPS address"
-        /></label>
-        <label
-          >Session token<input
-            type="password"
-            id="token"
-            autocomplete="off"
-        /></label>
-        <label
-          >Request timeout in seconds<input
-            type="number"
-            id="timeout"
-            min="1"
-        /></label>
-        <label
-          >Tracking Service URL<input
-            id="trackingUrl"
-            type="url"
-            placeholder="http://127.0.0.1:8766"
-        /></label>
-        <p>
-          These settings last until you close or reload the page. Local scenes
-          work without a server.
-        </p>
-        <button class="primary">Apply</button
-        ><button formnovalidate value="cancel">Close</button>
-      </form>
-    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
