@@ -97,6 +97,10 @@ if (-not $sessionToken) {
     $sessionToken = [guid]::NewGuid().ToString("N")
 }
 $serverPort = Resolve-Setting "" "PORT" $serverEnv "8000"
+$ngrokAuthToken = Resolve-Setting "" "NGROK_AUTHTOKEN" $serverEnv (Resolve-Setting "" "NGROK_AUTHTOKEN" $clientEnv ([Environment]::GetEnvironmentVariable("NGROK_AUTHTOKEN", "User")))
+if (-not $ngrokAuthToken) {
+    throw "Set NGROK_AUTHTOKEN in your environment (or client/server.env) before running launch-colab.ps1."
+}
 
 # 1. Acquire or reuse Colab runtime connectionInfo via Google Colab MCP + gcloud ADC
 if (-not ($RuntimeUrl -and $RuntimeToken)) {
@@ -262,6 +266,7 @@ if ($ServerEnvFile -and (Test-Path -LiteralPath $ServerEnvFile)) {
 }
 
 # 3. Run remote bootstrap (git clone server repo, install via server/launch.py, start cloudflared tunnel)
+$launchNonce = [guid]::NewGuid().ToString("N")
 $remoteScript = @"
 import os, re, shutil, subprocess, sys, time, urllib.request
 from pathlib import Path
@@ -296,27 +301,38 @@ env_map.setdefault('DATA_DIR', str(remote_dir / 'data'))
 env_map.setdefault('MODEL_DEVICE', 'cuda')
 env_path.write_text('\n'.join(f'{k}={v}' for k, v in env_map.items()) + '\n')
 
-if not shutil.which('cloudflared'):
+if not shutil.which('ngrok'):
+    import tarfile
+    tgz = Path('/tmp/ngrok.tgz')
     urllib.request.urlretrieve(
-        'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64',
-        '/usr/local/bin/cloudflared',
+        'https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz',
+        str(tgz),
     )
-    os.chmod('/usr/local/bin/cloudflared', 0o755)
+    with tarfile.open(tgz, 'r:gz') as tf:
+        tf.extractall('/usr/local/bin')
+    os.chmod('/usr/local/bin/ngrok', 0o755)
+    tgz.unlink(missing_ok=True)
 
+subprocess.run(['ngrok', 'config', 'add-authtoken', $($ngrokAuthToken | ConvertTo-Json)], check=True)
 subprocess.run(['pkill', '-f', '3d_world_server/main.py'], check=False)
 subprocess.run(['pkill', '-f', '3d_world_server/launch.py'], check=False)
+subprocess.run(['pkill', '-f', 'ngrok http'], check=False)
+subprocess.run(['pkill', '-f', 'cloudflared tunnel'], check=False)
 
 url_file = Path('/content/3d_world_tunnel_url.txt')
-existing_tunnel = url_file.read_text().strip() if url_file.is_file() else ''
-tunnel_alive = (
-    existing_tunnel.startswith('https://')
-    and subprocess.run(['pgrep', '-f', 'cloudflared tunnel'], stdout=subprocess.DEVNULL).returncode == 0
-)
-if not tunnel_alive:
-    subprocess.run(['pkill', '-f', 'cloudflared tunnel'], check=False)
-    url_file.unlink(missing_ok=True)
+url_file.unlink(missing_ok=True)
 
 subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', '-r', str(remote_dir / 'requirements.txt')], check=True)
+import importlib.util
+if importlib.util.find_spec('vggt') is None:
+    subprocess.run([
+        sys.executable, '-m', 'pip', 'install', '-q', '--no-deps',
+        'vggt @ git+https://github.com/facebookresearch/vggt.git@a288dd0f14786c93483e45524328726ab7b1b4ce',
+    ], check=True)
+    subprocess.run([
+        sys.executable, '-m', 'pip', 'install', '-q',
+        'einops', 'safetensors', 'huggingface-hub', 'iopath', 'transformers',
+    ], check=True)
 
 server_log = open('/content/3d_world_server.log', 'wb')
 server_proc = subprocess.Popen(
@@ -342,31 +358,36 @@ while time.monotonic() < deadline:
 else:
     raise TimeoutError('Server did not become healthy in time')
 
-if tunnel_alive:
-    url = existing_tunnel
-else:
-    tunnel_log_path = Path('/content/3d_world_tunnel.log')
-    tunnel_log = open(tunnel_log_path, 'wb')
-    tunnel_proc = subprocess.Popen(
-        ['cloudflared', 'tunnel', '--url', f'http://127.0.0.1:{port}'],
-        stdout=tunnel_log,
-        stderr=subprocess.STDOUT,
-    )
+tunnel_log_path = Path('/content/3d_world_tunnel.log')
+tunnel_log = open(tunnel_log_path, 'wb')
+tunnel_proc = subprocess.Popen(
+    ['ngrok', 'http', f'http://127.0.0.1:{port}', '--log=stdout'],
+    stdout=tunnel_log,
+    stderr=subprocess.STDOUT,
+)
 
-    url = None
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
-        if tunnel_proc.poll() is not None:
-            raise RuntimeError(tunnel_log_path.read_text(errors='replace'))
-        text = tunnel_log_path.read_text(errors='replace')
-        m = re.search(r'https://[a-z0-9-]+\.trycloudflare\.com\b', text)
-        if m:
-            url = m.group(0)
+url = None
+deadline = time.monotonic() + 60
+while time.monotonic() < deadline:
+    if tunnel_proc.poll() is not None:
+        raise RuntimeError(tunnel_log_path.read_text(errors='replace'))
+    try:
+        import json as _json
+        with urllib.request.urlopen('http://127.0.0.1:4040/api/tunnels', timeout=5) as resp:
+            data = _json.loads(resp.read().decode())
+            for t in data.get('tunnels', []):
+                pub = t.get('public_url', '')
+                if pub.startswith('https://'):
+                    url = pub
+                    break
+        if url:
             break
-        time.sleep(1)
-    if not url:
-        raise TimeoutError('Cloudflare tunnel URL not found')
-    url_file.write_text(url)
+    except Exception:
+        pass
+    time.sleep(1)
+if not url:
+    raise TimeoutError('ngrok tunnel URL not found: ' + tunnel_log_path.read_text(errors='replace')[-1000:])
+url_file.write_text($($launchNonce | ConvertTo-Json) + ' ' + url)
 
 print('TUNNEL_URL=' + url, flush=True)
 "@
@@ -385,7 +406,7 @@ $execHelper = @'
 import asyncio, json, sys, time, urllib.error, urllib.request, uuid
 import websockets
 
-url, token, remote_script_path, timeout_s = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+url, token, remote_script_path, timeout_s, expected_nonce = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5]
 headers = {"X-Colab-Runtime-Proxy-Token": token}
 session_uuid = str(uuid.uuid4())
 req = urllib.request.Request(
@@ -439,13 +460,16 @@ while time.monotonic() < deadline:
     try:
         r = urllib.request.Request(f"{url}/files/content/3d_world_tunnel_url.txt", headers=headers)
         with urllib.request.urlopen(r, timeout=10) as resp:
-            tunnel = resp.read().decode().strip()
-            if tunnel.startswith("https://"):
-                print("TUNNEL_URL=" + tunnel, flush=True)
+            content = resp.read().decode().strip()
+            parts = content.split()
+            if len(parts) == 2 and parts[0] == expected_nonce and parts[1].startswith("https://"):
+                print("TUNNEL_URL=" + parts[1], flush=True)
                 sys.exit(0)
     except urllib.error.HTTPError as exc:
         if exc.code != 404:
             raise
+    except (TimeoutError, urllib.error.URLError, OSError):
+        pass
     time.sleep(2)
 raise TimeoutError("Timed out waiting for /content/3d_world_tunnel_url.txt on Colab")
 '@
@@ -454,7 +478,7 @@ Write-Host "Starting server and tunnel on Colab..."
 $helperPath = Join-Path ([System.IO.Path]::GetTempPath()) ("colab-exec-" + [guid]::NewGuid().ToString("N") + ".py")
 try {
     Set-Content -LiteralPath $helperPath -Value $execHelper -Encoding UTF8
-    $outputLines = & python $helperPath $RuntimeUrl $RuntimeToken "/content/start_3d_world_server.py" $LaunchTimeoutSeconds
+    $outputLines = & python $helperPath $RuntimeUrl $RuntimeToken "/content/start_3d_world_server.py" $LaunchTimeoutSeconds $launchNonce
     if ($LASTEXITCODE -ne 0) {
         throw "Remote Colab server startup failed."
     }
@@ -468,10 +492,10 @@ if (-not $tunnelUrl) {
 }
 
 Write-Host "Waiting for tunnel DNS and /health reachability ($tunnelUrl)..."
-$dnsDeadline = (Get-Date).AddSeconds(60)
+$dnsDeadline = (Get-Date).AddSeconds(120)
 $reachable = $false
 while ((Get-Date) -lt $dnsDeadline) {
-    $status = (& curl.exe -s -o NUL -w "%{http_code}" --max-time 8 -H "Authorization: Bearer $sessionToken" "$tunnelUrl/health" 2>$null)
+    $status = (& curl.exe -s -o NUL -w "%{http_code}" --max-time 8 -H "Authorization: Bearer $sessionToken" -H "ngrok-skip-browser-warning: 1" "$tunnelUrl/health" 2>$null)
     if ($status -eq "200") {
         $reachable = $true
         break

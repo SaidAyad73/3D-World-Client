@@ -48,6 +48,7 @@ export class Service {
       redirect: "error",
       headers: {
         Authorization: "Bearer " + this.token,
+        "ngrok-skip-browser-warning": "1",
         ...(json ? { "Content-Type": "application/json" } : {}),
       },
       body: json ? JSON.stringify(body) : (body as FormData | undefined),
