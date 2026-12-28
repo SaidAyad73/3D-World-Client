@@ -297,7 +297,7 @@ env_map['HOST'] = '127.0.0.1'
 env_map['PORT'] = str($($serverPort | ConvertTo-Json))
 env_map['SESSION_TOKEN'] = $($sessionToken | ConvertTo-Json)
 env_map['CLIENT_CONTRACT'] = str(remote_dir / 'openapi.yaml')
-env_map.setdefault('DATA_DIR', str(remote_dir / 'data'))
+env_map.setdefault('DATA_DIR', '/content/3d_world_data')
 env_map.setdefault('MODEL_DEVICE', 'cuda')
 env_path.write_text('\n'.join(f'{k}={v}' for k, v in env_map.items()) + '\n')
 
