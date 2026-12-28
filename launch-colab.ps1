@@ -25,8 +25,6 @@ param(
     [string]$ServerDir = "",
     [string]$ServerEnvFile = "",
     [string]$RemoteDir = "",
-    [string]$AdapterWeightsPath = "",
-    [string]$AdapterStrength = "",
     [int]$LaunchTimeoutSeconds = 300,
     [switch]$SkipClient
 )
@@ -71,8 +69,6 @@ $RemoteDir = Resolve-Setting $RemoteDir "COLAB_REMOTE_DIR" $clientEnv "/content/
 $ServerRepoUrl = Resolve-Setting $ServerRepoUrl "COLAB_SERVER_REPO" $clientEnv ""
 $ServerBranch = Resolve-Setting $ServerBranch "COLAB_SERVER_BRANCH" $clientEnv ""
 $ServerDirRaw = Resolve-Setting $ServerDir "COLAB_SERVER_DIR" $clientEnv (Join-Path $clientDir "..\server")
-$AdapterWeightsPath = Resolve-Setting $AdapterWeightsPath "COLAB_ADAPTER_WEIGHTS" $clientEnv ""
-$AdapterStrength = Resolve-Setting $AdapterStrength "COLAB_ADAPTER_STRENGTH" $clientEnv ""
 
 $ServerDirResolved = if (Test-Path -LiteralPath $ServerDirRaw) { (Resolve-Path -LiteralPath $ServerDirRaw).Path } else { "" }
 if (-not $ServerRepoUrl -and $ServerDirResolved) {
@@ -190,21 +186,6 @@ if ($ServerEnvFile -and (Test-Path -LiteralPath $ServerEnvFile)) {
     $hasServerEnv = $true
 }
 
-$adapterFileName = ""
-if ($AdapterWeightsPath) {
-    $weightsResolved = (Resolve-Path -LiteralPath $AdapterWeightsPath).Path
-    $adapterFileName = Split-Path -Leaf $weightsResolved
-    Write-Host "Uploading adapter weights ($adapterFileName) to Colab runtime..."
-    $weightsB64 = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($weightsResolved))
-    $weightsBody = @{
-        type    = "file"
-        format  = "base64"
-        content = $weightsB64
-    } | ConvertTo-Json -Compress
-    Invoke-RestMethod -Method Put -Uri "$RuntimeUrl/api/contents/content/$adapterFileName" `
-        -Headers $proxyHeaders -Body $weightsBody | Out-Null
-}
-
 # 3. Run remote bootstrap (git clone server repo, install via server/launch.py, start cloudflared tunnel)
 $remoteScript = @"
 import os, re, shutil, subprocess, sys, time, urllib.request
@@ -238,13 +219,6 @@ env_map['SESSION_TOKEN'] = $($sessionToken | ConvertTo-Json)
 env_map['CLIENT_CONTRACT'] = str(remote_dir / 'openapi.yaml')
 env_map.setdefault('DATA_DIR', str(remote_dir / 'data'))
 env_map.setdefault('MODEL_DEVICE', 'cuda')
-if $($adapterFileName | ConvertTo-Json):
-    src_weights = Path('/content') / $($adapterFileName | ConvertTo-Json)
-    dst_weights = remote_dir / $($adapterFileName | ConvertTo-Json)
-    shutil.copy2(src_weights, dst_weights)
-    env_map['GEOMETRY_ADAPTER_PATH'] = str(dst_weights)
-if $($AdapterStrength | ConvertTo-Json):
-    env_map['GEOMETRY_ADAPTER_STRENGTH'] = $($AdapterStrength | ConvertTo-Json)
 env_path.write_text('\n'.join(f'{k}={v}' for k, v in env_map.items()) + '\n')
 
 if not shutil.which('cloudflared'):
