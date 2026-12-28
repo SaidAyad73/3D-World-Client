@@ -10,8 +10,13 @@
 #>
 param(
     [string]$TrackingHost = $env:TRACKING_HOST,
-    [string]$TrackingPort = $env:TRACKING_PORT
+    [string]$TrackingPort = $env:TRACKING_PORT,
+    [string]$ServerUrl = $env:VITE_SERVER_URL,
+    [string]$SessionToken = $env:VITE_SESSION_TOKEN
 )
+
+if ($ServerUrl) { $env:VITE_SERVER_URL = $ServerUrl }
+if ($SessionToken) { $env:VITE_SESSION_TOKEN = $SessionToken }
 
 $ErrorActionPreference = "Stop"
 $clientDir = Split-Path -Parent $MyInvocation.MyCommand.Path
