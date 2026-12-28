@@ -17,6 +17,7 @@ param(
     [string]$Variant = "",
     [string]$Shape = "",
     [string]$ColabApiBase = "",
+    [string]$ProjectId = "",
     [string]$AccessToken = "",
     [string]$RuntimeUrl = "",
     [string]$RuntimeToken = "",
@@ -61,7 +62,8 @@ $clientEnv = Import-DotEnv (Join-Path $clientDir ".env")
 $Accelerator = Resolve-Setting $Accelerator "COLAB_ACCELERATOR" $clientEnv "L4"
 $Variant = Resolve-Setting $Variant "COLAB_VARIANT" $clientEnv "VARIANT_GPU"
 $Shape = Resolve-Setting $Shape "COLAB_SHAPE" $clientEnv "SHAPE_STANDARD"
-$ColabApiBase = Resolve-Setting $ColabApiBase "COLAB_API_BASE" $clientEnv "https://colab.pa.googleapis.com/v1"
+$ColabApiBase = Resolve-Setting $ColabApiBase "COLAB_API_BASE" $clientEnv "https://colaboratory.googleapis.com/mcp"
+$ProjectId = Resolve-Setting $ProjectId "COLAB_PROJECT_ID" $clientEnv ""
 $AccessToken = Resolve-Setting $AccessToken "COLAB_ACCESS_TOKEN" $clientEnv ""
 $RuntimeUrl = Resolve-Setting $RuntimeUrl "COLAB_RUNTIME_URL" $clientEnv ""
 $RuntimeToken = Resolve-Setting $RuntimeToken "COLAB_RUNTIME_TOKEN" $clientEnv ""
@@ -96,25 +98,75 @@ if (-not $sessionToken) {
 }
 $serverPort = Resolve-Setting "" "PORT" $serverEnv "8000"
 
-# 1. Acquire or reuse Colab runtime connectionInfo
+# 1. Acquire or reuse Colab runtime connectionInfo via Google Colab MCP + gcloud ADC
 if (-not ($RuntimeUrl -and $RuntimeToken)) {
-    if (-not $AccessToken) {
-        $gcloud = Get-Command "gcloud" -ErrorAction SilentlyContinue
-        if ($gcloud) {
-            $AccessToken = (& gcloud auth print-access-token).Trim()
+    $gcloud = Get-Command "gcloud" -ErrorAction SilentlyContinue
+    if (-not $AccessToken -and $gcloud) {
+        $adcOut = (& gcloud auth application-default print-access-token 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $adcOut) {
+            $AccessToken = ($adcOut | Out-String).Trim()
+        } else {
+            $cliOut = (& gcloud auth print-access-token 2>$null)
+            if ($LASTEXITCODE -eq 0 -and $cliOut) {
+                $AccessToken = ($cliOut | Out-String).Trim()
+            }
         }
     }
     if (-not $AccessToken) {
-        throw "Provide COLAB_ACCESS_TOKEN (or authenticate with gcloud), or pass -RuntimeUrl and -RuntimeToken."
+        throw "Provide COLAB_ACCESS_TOKEN or authenticate via: gcloud auth application-default login --scopes='https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/colaboratory'"
     }
-    $apiHeaders = @{
-        "Authorization" = "Bearer $AccessToken"
-        "Content-Type"  = "application/json"
+    if (-not $ProjectId -and $gcloud) {
+        foreach ($prop in @("billing/quota_project", "project")) {
+            $val = (& gcloud config get-value $prop 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -eq 0 -and $val -and $val -ne "(unset)") {
+                $ProjectId = $val
+                break
+            }
+        }
     }
-    $apiBase = $ColabApiBase.TrimEnd("/")
+    if (-not $ProjectId) {
+        throw "Set COLAB_PROJECT_ID in client/.env (or pass -ProjectId) to the GCP project with colaboratory.googleapis.com enabled."
+    }
 
-    Write-Host "Checking existing Colab runtimes ($Variant / $Accelerator / $Shape)..."
-    $listed = Invoke-RestMethod -Method Get -Uri "$apiBase/runtimes" -Headers $apiHeaders
+    $mcpEndpoint = $ColabApiBase.TrimEnd("/")
+    $apiHeaders = @{
+        "Authorization"       = "Bearer $AccessToken"
+        "X-Goog-User-Project" = $ProjectId
+        "Content-Type"        = "application/json"
+        "Accept"              = "application/json, text/event-stream"
+    }
+
+    function Invoke-ColabMcp {
+        param([string]$ToolName, [hashtable]$Arguments = @{})
+        $rpcBody = @{
+            jsonrpc = "2.0"
+            id      = [guid]::NewGuid().ToString("N")
+            method  = "tools/call"
+            params  = @{ name = $ToolName; arguments = $Arguments }
+        } | ConvertTo-Json -Depth 8 -Compress
+        $resp = Invoke-WebRequest -Method Post -Uri $mcpEndpoint -Headers $apiHeaders -Body $rpcBody -UseBasicParsing
+        $raw = $resp.Content
+        if ($raw -match "(?m)^data:\s*(\{.*\})\s*$") {
+            $raw = $Matches[1]
+        }
+        $envelope = $raw | ConvertFrom-Json
+        if ($envelope.error) {
+            throw "Colab MCP error ($ToolName): $($envelope.error.message)"
+        }
+        if ($envelope.result.isError) {
+            $errText = ($envelope.result.content | ForEach-Object { $_.text }) -join "`n"
+            throw "Colab MCP tool failed ($ToolName): $errText"
+        }
+        if ($envelope.result.structuredContent) {
+            return $envelope.result.structuredContent
+        }
+        $firstText = $envelope.result.content | Where-Object { $_.text } | Select-Object -First 1
+        if ($firstText) { return ($firstText.text | ConvertFrom-Json) }
+        return @{}
+    }
+
+    Write-Host "Checking existing Colab runtimes ($Variant / $Accelerator / $Shape) in project $ProjectId..."
+    $listed = Invoke-ColabMcp -ToolName "list_runtimes"
     $match = $null
     if ($listed.runtimes) {
         $match = $listed.runtimes | Where-Object {
@@ -124,30 +176,53 @@ if (-not ($RuntimeUrl -and $RuntimeToken)) {
             $_.connectionInfo.url -and
             $_.connectionInfo.token
         } | Select-Object -First 1
+        if (-not $match) {
+            $match = $listed.runtimes | Where-Object {
+                $_.runtimeSpec.variant -eq $Variant -and
+                $_.connectionInfo.url -and
+                $_.connectionInfo.token
+            } | Select-Object -First 1
+            if ($match) {
+                Write-Warning "Requested accelerator '$Accelerator' not active; reusing active $($match.runtimeSpec.accelerator) runtime $($match.name)."
+            }
+        }
     }
     if ($match) {
-        Write-Host "Reusing Colab runtime: $($match.name)"
+        Write-Host "Reusing Colab runtime: $($match.name) ($($match.runtimeSpec.accelerator))"
         $RuntimeUrl = $match.connectionInfo.url
         $RuntimeToken = $match.connectionInfo.token
     } else {
-        Write-Host "Creating Colab runtime ($Variant / $Accelerator / $Shape)..."
-        $requestId = [guid]::NewGuid().ToString()
-        $body = @{
-            runtime = @{
-                runtimeSpec = @{
-                    variant     = $Variant
-                    accelerator = $Accelerator
-                    shape       = $Shape
+        $candidates = @($Accelerator)
+        if ($Variant -eq "VARIANT_GPU" -and $Accelerator -ne "T4") {
+            $candidates += "T4"
+        }
+        $runtimeObj = $null
+        foreach ($acc in $candidates) {
+            Write-Host "Creating Colab runtime ($Variant / $acc / $Shape)..."
+            try {
+                $runtimeObj = Invoke-ColabMcp -ToolName "create_runtime" -Arguments @{
+                    requestId = [guid]::NewGuid().ToString()
+                    runtime   = @{
+                        runtimeSpec = @{
+                            variant     = $Variant
+                            accelerator = $acc
+                            shape       = $Shape
+                        }
+                    }
                 }
+                if ($acc -ne $Accelerator) {
+                    Write-Warning "Provisioned fallback accelerator '$acc' because '$Accelerator' was unavailable."
+                }
+                break
+            } catch {
+                if ($acc -eq $candidates[-1]) { throw }
+                Write-Warning "Could not provision '$acc' ($($_.Exception.Message)); falling back to next eligible GPU..."
             }
-        } | ConvertTo-Json -Depth 6
-        $created = Invoke-RestMethod -Method Post -Uri "$apiBase/runtimes?requestId=$requestId" `
-            -Headers $apiHeaders -Body $body
-        $runtimeObj = if ($created.response) { $created.response } else { $created }
+        }
         if (-not $runtimeObj.connectionInfo.url) {
             throw "Colab runtime creation did not return connectionInfo."
         }
-        Write-Host "Created Colab runtime: $($runtimeObj.name)"
+        Write-Host "Created Colab runtime: $($runtimeObj.name) ($($runtimeObj.runtimeSpec.accelerator))"
         $RuntimeUrl = $runtimeObj.connectionInfo.url
         $RuntimeToken = $runtimeObj.connectionInfo.token
     }
@@ -228,6 +303,19 @@ if not shutil.which('cloudflared'):
     )
     os.chmod('/usr/local/bin/cloudflared', 0o755)
 
+subprocess.run(['pkill', '-f', '3d_world_server/main.py'], check=False)
+subprocess.run(['pkill', '-f', '3d_world_server/launch.py'], check=False)
+
+url_file = Path('/content/3d_world_tunnel_url.txt')
+existing_tunnel = url_file.read_text().strip() if url_file.is_file() else ''
+tunnel_alive = (
+    existing_tunnel.startswith('https://')
+    and subprocess.run(['pgrep', '-f', 'cloudflared tunnel'], stdout=subprocess.DEVNULL).returncode == 0
+)
+if not tunnel_alive:
+    subprocess.run(['pkill', '-f', 'cloudflared tunnel'], check=False)
+    url_file.unlink(missing_ok=True)
+
 subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', '-r', str(remote_dir / 'requirements.txt')], check=True)
 
 server_log = open('/content/3d_world_server.log', 'wb')
@@ -254,29 +342,32 @@ while time.monotonic() < deadline:
 else:
     raise TimeoutError('Server did not become healthy in time')
 
-tunnel_log_path = Path('/content/3d_world_tunnel.log')
-tunnel_log = open(tunnel_log_path, 'wb')
-tunnel_proc = subprocess.Popen(
-    ['cloudflared', 'tunnel', '--url', f'http://127.0.0.1:{port}'],
-    stdout=tunnel_log,
-    stderr=subprocess.STDOUT,
-)
+if tunnel_alive:
+    url = existing_tunnel
+else:
+    tunnel_log_path = Path('/content/3d_world_tunnel.log')
+    tunnel_log = open(tunnel_log_path, 'wb')
+    tunnel_proc = subprocess.Popen(
+        ['cloudflared', 'tunnel', '--url', f'http://127.0.0.1:{port}'],
+        stdout=tunnel_log,
+        stderr=subprocess.STDOUT,
+    )
 
-url = None
-deadline = time.monotonic() + 60
-while time.monotonic() < deadline:
-    if tunnel_proc.poll() is not None:
-        raise RuntimeError(tunnel_log_path.read_text(errors='replace'))
-    text = tunnel_log_path.read_text(errors='replace')
-    m = re.search(r'https://[a-z0-9-]+\.trycloudflare\.com\b', text)
-    if m:
-        url = m.group(0)
-        break
-    time.sleep(1)
-if not url:
-    raise TimeoutError('Cloudflare tunnel URL not found')
+    url = None
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if tunnel_proc.poll() is not None:
+            raise RuntimeError(tunnel_log_path.read_text(errors='replace'))
+        text = tunnel_log_path.read_text(errors='replace')
+        m = re.search(r'https://[a-z0-9-]+\.trycloudflare\.com\b', text)
+        if m:
+            url = m.group(0)
+            break
+        time.sleep(1)
+    if not url:
+        raise TimeoutError('Cloudflare tunnel URL not found')
+    url_file.write_text(url)
 
-Path('/content/3d_world_tunnel_url.txt').write_text(url)
 print('TUNNEL_URL=' + url, flush=True)
 "@
 
@@ -322,13 +413,18 @@ async def trigger():
     ) as ws:
         msg_id = str(uuid.uuid4())
         await ws.send(json.dumps({
+            "channel": "shell",
             "header": {"msg_id": msg_id, "username": "launcher", "session": session_uuid, "msg_type": "execute_request", "version": "5.3"},
             "parent_header": {},
             "metadata": {},
             "content": {"code": remote_code, "silent": False, "store_history": False},
+            "buffers": [],
         }))
         while True:
-            msg = json.loads(await ws.recv())
+            raw_msg = await ws.recv()
+            if isinstance(raw_msg, bytes):
+                continue
+            msg = json.loads(raw_msg)
             if msg.get("parent_header", {}).get("msg_id") != msg_id:
                 continue
             if msg.get("msg_type") == "execute_reply":
@@ -370,6 +466,39 @@ $tunnelUrl = ($outputLines | Select-String -Pattern "^TUNNEL_URL=(https://\S+)$"
 if (-not $tunnelUrl) {
     throw "Could not extract TUNNEL_URL from Colab output."
 }
+
+Write-Host "Waiting for tunnel DNS and /health reachability ($tunnelUrl)..."
+$dnsDeadline = (Get-Date).AddSeconds(60)
+$reachable = $false
+while ((Get-Date) -lt $dnsDeadline) {
+    $status = (& curl.exe -s -o NUL -w "%{http_code}" --max-time 8 -H "Authorization: Bearer $sessionToken" "$tunnelUrl/health" 2>$null)
+    if ($status -eq "200") {
+        $reachable = $true
+        break
+    }
+    & ipconfig /flushdns 2>$null | Out-Null
+    Start-Sleep -Seconds 2
+}
+if (-not $reachable) {
+    throw "Tunnel $tunnelUrl did not become reachable from this machine within 60 seconds."
+}
+
+$dotEnvPath = Join-Path $clientDir ".env"
+$dotEnvLines = if (Test-Path -LiteralPath $dotEnvPath) { [System.Collections.Generic.List[string]](Get-Content -LiteralPath $dotEnvPath) } else { [System.Collections.Generic.List[string]]::new() }
+foreach ($pair in @(@("VITE_SERVER_URL", $tunnelUrl), @("VITE_SESSION_TOKEN", $sessionToken))) {
+    $k = $pair[0]; $v = $pair[1]; $updated = $false
+    for ($i = 0; $i -lt $dotEnvLines.Count; $i++) {
+        if ($dotEnvLines[$i] -match "^\s*$k\s*=") { $dotEnvLines[$i] = "$k=$v"; $updated = $true; break }
+    }
+    if (-not $updated) { $dotEnvLines.Add("$k=$v") }
+}
+if (-not ($dotEnvLines | Where-Object { $_ -match "^\s*VITE_REQUEST_TIMEOUT\s*=\s*\S+" })) {
+    for ($i = 0; $i -lt $dotEnvLines.Count; $i++) {
+        if ($dotEnvLines[$i] -match "^\s*VITE_REQUEST_TIMEOUT\s*=") { $dotEnvLines[$i] = "VITE_REQUEST_TIMEOUT=300"; break }
+    }
+}
+[System.IO.File]::WriteAllLines($dotEnvPath, $dotEnvLines, (New-Object System.Text.UTF8Encoding($false)))
+Remove-Item -LiteralPath (Join-Path $clientDir ".env.local") -Force -ErrorAction SilentlyContinue
 
 Write-Host ""
 Write-Host "Colab server is live at: $tunnelUrl"
