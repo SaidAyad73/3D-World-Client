@@ -1,16 +1,49 @@
 <#
 .SYNOPSIS
-    Starts the 3D World reconstruction server on Google Colab, opens a Cloudflare
-    Quick Tunnel, and launches the local client wired to the remote server URL.
+    Starts the 3D World reconstruction server on Google Colab, opens an ngrok
+    tunnel, and launches the local client wired to the remote server URL.
 
 .DESCRIPTION
-    Provisions or reuses a Colab runtime with a configurable accelerator (default L4),
-    uploads the server workspace (and optional CrossViewAdapter weights), installs
-    requirements via server/launch.py, starts cloudflared tunneling, verifies /health,
-    and invokes client/launch.ps1 with VITE_SERVER_URL set to the tunnel URL.
+    Provisions or reuses a Colab runtime matching the exact requested variant,
+    accelerator, and shape (default VARIANT_GPU / L4 / SHAPE_STANDARD) with no
+    silent fallback to another runtime or accelerator. Clones the server
+    repository on Colab, runs server/launch.py, opens an ngrok tunnel, polls
+    /content/3d_world_status.json for progress or immediate failure details,
+    verifies /health locally, and invokes client/launch.ps1 with VITE_SERVER_URL.
 
     Secrets and environment-specific settings are read from client/.env or environment
     variables and are never hardcoded.
+
+.PARAMETER Accelerator
+    Colab accelerator identifier (e.g., L4, A100, G4, T4). Overrides COLAB_ACCELERATOR.
+.PARAMETER Variant
+    Colab compute variant (e.g., VARIANT_GPU). Overrides COLAB_VARIANT.
+.PARAMETER Shape
+    Colab runtime memory shape (e.g., SHAPE_STANDARD, SHAPE_HIGHMEM). Overrides COLAB_SHAPE.
+.PARAMETER ColabApiBase
+    Colab MCP HTTP endpoint base URL. Overrides COLAB_API_BASE.
+.PARAMETER ProjectId
+    GCP project ID with colaboratory.googleapis.com enabled. Overrides COLAB_PROJECT_ID.
+.PARAMETER AccessToken
+    OAuth bearer token for Colab MCP. Falls back to gcloud ADC/CLI if omitted.
+.PARAMETER RuntimeUrl
+    Existing Colab runtime proxy URL (skips runtime lookup/creation when paired with RuntimeToken).
+.PARAMETER RuntimeToken
+    Proxy token for an existing Colab runtime URL.
+.PARAMETER ServerRepoUrl
+    Git repository URL cloned onto Colab. Defaults to the local server repo origin remote.
+.PARAMETER ServerBranch
+    Optional git branch to clone from ServerRepoUrl.
+.PARAMETER ServerDir
+    Path to the local server checkout used to infer the git remote and default .env.
+.PARAMETER ServerEnvFile
+    Path to the server environment file uploaded to Colab as /content/server.env.
+.PARAMETER RemoteDir
+    Target directory on Colab where the server repository is cloned.
+.PARAMETER LaunchTimeoutSeconds
+    Maximum seconds to wait for remote server startup and tunnel readiness.
+.PARAMETER SkipClient
+    Verify the remote server and tunnel, update client/.env, and exit without starting the local client.
 #>
 param(
     [string]$Accelerator = "",
@@ -34,6 +67,10 @@ $ErrorActionPreference = "Stop"
 $clientDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 function Import-DotEnv {
+    <#
+    .SYNOPSIS
+        Parse KEY=VALUE pairs from a .env file into a hashtable, ignoring blanks and comments.
+    #>
     param([string]$Path)
     $values = @{}
     if (-not (Test-Path -LiteralPath $Path)) { return $values }
@@ -50,6 +87,10 @@ function Import-DotEnv {
 }
 
 function Resolve-Setting {
+    <#
+    .SYNOPSIS
+        Resolve a setting from explicit parameter, process environment, .env hashtable, or fallback.
+    #>
     param([string]$Explicit, [string]$EnvName, [hashtable]$DotEnv, [string]$Fallback = "")
     if ($Explicit) { return $Explicit }
     $envVal = [Environment]::GetEnvironmentVariable($EnvName)
@@ -141,6 +182,10 @@ if (-not ($RuntimeUrl -and $RuntimeToken)) {
     }
 
     function Invoke-ColabMcp {
+        <#
+        .SYNOPSIS
+            Call a Google Colab MCP tool over JSON-RPC and throw loudly on transport or tool errors.
+        #>
         param([string]$ToolName, [hashtable]$Arguments = @{})
         $rpcBody = @{
             jsonrpc = "2.0"
@@ -180,53 +225,33 @@ if (-not ($RuntimeUrl -and $RuntimeToken)) {
             $_.connectionInfo.url -and
             $_.connectionInfo.token
         } | Select-Object -First 1
-        if (-not $match) {
-            $match = $listed.runtimes | Where-Object {
-                $_.runtimeSpec.variant -eq $Variant -and
-                $_.connectionInfo.url -and
-                $_.connectionInfo.token
-            } | Select-Object -First 1
-            if ($match) {
-                Write-Warning "Requested accelerator '$Accelerator' not active; reusing active $($match.runtimeSpec.accelerator) runtime $($match.name)."
-            }
-        }
     }
     if ($match) {
-        Write-Host "Reusing Colab runtime: $($match.name) ($($match.runtimeSpec.accelerator))"
+        Write-Host "Reusing Colab runtime: $($match.name) ($Variant / $Accelerator / $Shape)"
         $RuntimeUrl = $match.connectionInfo.url
         $RuntimeToken = $match.connectionInfo.token
     } else {
-        $candidates = @($Accelerator)
-        if ($Variant -eq "VARIANT_GPU" -and $Accelerator -ne "T4") {
-            $candidates += "T4"
-        }
-        $runtimeObj = $null
-        foreach ($acc in $candidates) {
-            Write-Host "Creating Colab runtime ($Variant / $acc / $Shape)..."
-            try {
-                $runtimeObj = Invoke-ColabMcp -ToolName "create_runtime" -Arguments @{
-                    requestId = [guid]::NewGuid().ToString()
-                    runtime   = @{
-                        runtimeSpec = @{
-                            variant     = $Variant
-                            accelerator = $acc
-                            shape       = $Shape
-                        }
-                    }
+        Write-Host "No active runtime matches $Variant / $Accelerator / $Shape. Creating one..."
+        $runtimeObj = Invoke-ColabMcp -ToolName "create_runtime" -Arguments @{
+            requestId = [guid]::NewGuid().ToString()
+            runtime   = @{
+                runtimeSpec = @{
+                    variant     = $Variant
+                    accelerator = $Accelerator
+                    shape       = $Shape
                 }
-                if ($acc -ne $Accelerator) {
-                    Write-Warning "Provisioned fallback accelerator '$acc' because '$Accelerator' was unavailable."
-                }
-                break
-            } catch {
-                if ($acc -eq $candidates[-1]) { throw }
-                Write-Warning "Could not provision '$acc' ($($_.Exception.Message)); falling back to next eligible GPU..."
             }
         }
-        if (-not $runtimeObj.connectionInfo.url) {
-            throw "Colab runtime creation did not return connectionInfo."
+        if (-not $runtimeObj.connectionInfo.url -or -not $runtimeObj.connectionInfo.token) {
+            throw "Colab runtime creation for $Variant / $Accelerator / $Shape did not return connectionInfo."
         }
-        Write-Host "Created Colab runtime: $($runtimeObj.name) ($($runtimeObj.runtimeSpec.accelerator))"
+        $actualAcc = $runtimeObj.runtimeSpec.accelerator
+        $actualVar = $runtimeObj.runtimeSpec.variant
+        $actualShape = $runtimeObj.runtimeSpec.shape
+        if ($actualVar -ne $Variant -or $actualAcc -ne $Accelerator -or $actualShape -ne $Shape) {
+            throw "Colab returned runtime $actualVar / $actualAcc / $actualShape instead of requested $Variant / $Accelerator / $Shape."
+        }
+        Write-Host "Created Colab runtime: $($runtimeObj.name) ($actualVar / $actualAcc / $actualShape)"
         $RuntimeUrl = $runtimeObj.connectionInfo.url
         $RuntimeToken = $runtimeObj.connectionInfo.token
     }
@@ -265,121 +290,160 @@ if ($ServerEnvFile -and (Test-Path -LiteralPath $ServerEnvFile)) {
     $hasServerEnv = $true
 }
 
-# 3. Run remote bootstrap (git clone server repo, install via server/launch.py, start cloudflared tunnel)
+# 3. Run remote bootstrap (clone server repo, run server/launch.py, start ngrok tunnel)
 $launchNonce = [guid]::NewGuid().ToString("N")
 $remoteScript = @"
-import os, re, shutil, subprocess, sys, time, urllib.request
+import json, os, shutil, subprocess, sys, tarfile, time, traceback, urllib.request
 from pathlib import Path
 
+nonce = $($launchNonce | ConvertTo-Json)
 remote_dir = Path($($RemoteDir | ConvertTo-Json))
 repo_url = $($ServerRepoUrl | ConvertTo-Json)
 branch = $($ServerBranch | ConvertTo-Json)
-if remote_dir.exists():
-    shutil.rmtree(remote_dir)
-clone_cmd = ['git', 'clone']
-if branch:
-    clone_cmd += ['--branch', branch]
-clone_cmd += [repo_url, str(remote_dir)]
-subprocess.run(clone_cmd, check=True)
-
-shutil.copy2('/content/openapi.yaml', remote_dir / 'openapi.yaml')
-uploaded_env = Path('/content/server.env')
-env_path = remote_dir / '.env'
-env_lines = uploaded_env.read_text().splitlines() if ($($hasServerEnv.ToString()) and uploaded_env.is_file()) else []
-env_map = {}
-for line in env_lines:
-    s = line.strip()
-    if s and not s.startswith('#') and '=' in s:
-        k, v = s.split('=', 1)
-        env_map[k.strip()] = v.strip()
-
-env_map['HOST'] = '127.0.0.1'
-env_map['PORT'] = str($($serverPort | ConvertTo-Json))
-env_map['SESSION_TOKEN'] = $($sessionToken | ConvertTo-Json)
-env_map['CLIENT_CONTRACT'] = str(remote_dir / 'openapi.yaml')
-env_map.setdefault('DATA_DIR', '/content/3d_world_data')
-env_map.setdefault('MODEL_DEVICE', 'cuda')
-env_path.write_text('\n'.join(f'{k}={v}' for k, v in env_map.items()) + '\n')
-
-if not shutil.which('ngrok'):
-    import tarfile
-    tgz = Path('/tmp/ngrok.tgz')
-    urllib.request.urlretrieve(
-        'https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz',
-        str(tgz),
-    )
-    with tarfile.open(tgz, 'r:gz') as tf:
-        tf.extractall('/usr/local/bin')
-    os.chmod('/usr/local/bin/ngrok', 0o755)
-    tgz.unlink(missing_ok=True)
-
-subprocess.run(['ngrok', 'config', 'add-authtoken', $($ngrokAuthToken | ConvertTo-Json)], check=True)
-subprocess.run(['pkill', '-f', '3d_world_server/main.py'], check=False)
-subprocess.run(['pkill', '-f', '3d_world_server/launch.py'], check=False)
-subprocess.run(['pkill', '-f', 'ngrok http'], check=False)
-subprocess.run(['pkill', '-f', 'cloudflared tunnel'], check=False)
-
-url_file = Path('/content/3d_world_tunnel_url.txt')
-url_file.unlink(missing_ok=True)
-
-subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'python-dotenv'], check=True)
-
-server_log = open('/content/3d_world_server.log', 'wb')
-server_proc = subprocess.Popen(
-    [sys.executable, str(remote_dir / 'launch.py')],
-    cwd=str(remote_dir),
-    stdout=server_log,
-    stderr=subprocess.STDOUT,
-)
-
-port = int(env_map['PORT'])
-token = env_map.get('SESSION_TOKEN', '')
-deadline = time.monotonic() + $LaunchTimeoutSeconds
-while time.monotonic() < deadline:
-    if server_proc.poll() is not None:
-        raise RuntimeError(Path('/content/3d_world_server.log').read_text(errors='replace'))
-    try:
-        req = urllib.request.Request(f'http://127.0.0.1:{port}/health', headers={'Authorization': f'Bearer {token}'})
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            if resp.status == 200:
-                break
-    except Exception:
-        time.sleep(1)
-else:
-    raise TimeoutError('Server did not become healthy in time')
-
+status_file = Path('/content/3d_world_status.json')
+server_log_path = Path('/content/3d_world_server.log')
 tunnel_log_path = Path('/content/3d_world_tunnel.log')
-tunnel_log = open(tunnel_log_path, 'wb')
-tunnel_proc = subprocess.Popen(
-    ['ngrok', 'http', f'http://127.0.0.1:{port}', '--log=stdout'],
-    stdout=tunnel_log,
-    stderr=subprocess.STDOUT,
-)
+current_stage = 'initializing'
 
-url = None
-deadline = time.monotonic() + 60
-while time.monotonic() < deadline:
-    if tunnel_proc.poll() is not None:
-        raise RuntimeError(tunnel_log_path.read_text(errors='replace'))
-    try:
-        import json as _json
-        with urllib.request.urlopen('http://127.0.0.1:4040/api/tunnels', timeout=5) as resp:
-            data = _json.loads(resp.read().decode())
-            for t in data.get('tunnels', []):
-                pub = t.get('public_url', '')
-                if pub.startswith('https://'):
-                    url = pub
-                    break
-        if url:
-            break
-    except Exception:
-        pass
+def set_status(state, stage, tunnel_url='', error=''):
+    global current_stage
+    current_stage = stage
+    payload = {
+        'nonce': nonce,
+        'state': state,
+        'stage': stage,
+        'tunnel_url': tunnel_url,
+        'error': error,
+        'updated_at': time.time(),
+    }
+    tmp = status_file.with_suffix('.tmp')
+    tmp.write_text(json.dumps(payload), encoding='utf-8')
+    tmp.replace(status_file)
+
+def tail_text(path, limit=2000):
+    if not path.is_file():
+        return ''
+    return path.read_text(encoding='utf-8', errors='replace')[-limit:]
+
+try:
+    set_status('running', 'stopping_previous_processes')
+    for pattern in (
+        f'{remote_dir}/main.py',
+        f'{remote_dir}/launch.py',
+        'ngrok http',
+    ):
+        subprocess.run(['pkill', '-f', pattern], check=False)
     time.sleep(1)
-if not url:
-    raise TimeoutError('ngrok tunnel URL not found: ' + tunnel_log_path.read_text(errors='replace')[-1000:])
-url_file.write_text($($launchNonce | ConvertTo-Json) + ' ' + url)
 
-print('TUNNEL_URL=' + url, flush=True)
+    set_status('running', 'cloning_server_repo')
+    if remote_dir.exists():
+        shutil.rmtree(remote_dir)
+    clone_cmd = ['git', 'clone', '--depth', '1']
+    if branch:
+        clone_cmd += ['--branch', branch]
+    clone_cmd += [repo_url, str(remote_dir)]
+    subprocess.run(clone_cmd, check=True)
+
+    shutil.copy2('/content/openapi.yaml', remote_dir / 'openapi.yaml')
+    uploaded_env = Path('/content/server.env')
+    env_path = remote_dir / '.env'
+    env_lines = uploaded_env.read_text().splitlines() if ($($hasServerEnv.ToString()) and uploaded_env.is_file()) else []
+    env_map = {}
+    for line in env_lines:
+        s = line.strip()
+        if s and not s.startswith('#') and '=' in s:
+            k, v = s.split('=', 1)
+            env_map[k.strip()] = v.strip()
+
+    env_map['HOST'] = '127.0.0.1'
+    env_map['PORT'] = str($($serverPort | ConvertTo-Json))
+    env_map['SESSION_TOKEN'] = $($sessionToken | ConvertTo-Json)
+    env_map['CLIENT_CONTRACT'] = str(remote_dir / 'openapi.yaml')
+    env_map.setdefault('DATA_DIR', '/content/3d_world_data')
+    env_map.setdefault('MODEL_DEVICE', 'cuda')
+    env_path.write_text('\n'.join(f'{k}={v}' for k, v in env_map.items()) + '\n')
+
+    set_status('running', 'configuring_ngrok')
+    if not shutil.which('ngrok'):
+        tgz = Path('/tmp/ngrok.tgz')
+        urllib.request.urlretrieve(
+            'https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz',
+            str(tgz),
+        )
+        with tarfile.open(tgz, 'r:gz') as tf:
+            tf.extractall('/usr/local/bin')
+        os.chmod('/usr/local/bin/ngrok', 0o755)
+        tgz.unlink(missing_ok=True)
+    subprocess.run(['ngrok', 'config', 'add-authtoken', $($ngrokAuthToken | ConvertTo-Json)], check=True)
+
+    set_status('running', 'starting_server')
+    subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'python-dotenv'], check=True)
+
+    server_log = open(server_log_path, 'wb')
+    server_proc = subprocess.Popen(
+        [sys.executable, str(remote_dir / 'launch.py')],
+        cwd=str(remote_dir),
+        stdout=server_log,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+
+    port = int(env_map['PORT'])
+    token = env_map.get('SESSION_TOKEN', '')
+    deadline = time.monotonic() + $LaunchTimeoutSeconds
+    while time.monotonic() < deadline:
+        if server_proc.poll() is not None:
+            raise RuntimeError(f'Server exited with code {server_proc.returncode}:\n' + tail_text(server_log_path))
+        try:
+            req = urllib.request.Request(
+                f'http://127.0.0.1:{port}/health',
+                headers={'Authorization': f'Bearer {token}'},
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                if resp.status == 200:
+                    break
+        except Exception:
+            time.sleep(1)
+    else:
+        raise TimeoutError(f'Server did not become healthy within {$LaunchTimeoutSeconds}s:\n' + tail_text(server_log_path))
+
+    set_status('running', 'starting_tunnel')
+    tunnel_log = open(tunnel_log_path, 'wb')
+    tunnel_proc = subprocess.Popen(
+        ['ngrok', 'http', f'http://127.0.0.1:{port}', '--log=stdout'],
+        stdout=tunnel_log,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+
+    url = None
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if tunnel_proc.poll() is not None:
+            raise RuntimeError(f'ngrok exited with code {tunnel_proc.returncode}:\n' + tail_text(tunnel_log_path))
+        try:
+            with urllib.request.urlopen('http://127.0.0.1:4040/api/tunnels', timeout=5) as resp:
+                data = json.loads(resp.read().decode())
+                for t in data.get('tunnels', []):
+                    pub = t.get('public_url', '')
+                    if pub.startswith('https://'):
+                        url = pub
+                        break
+            if url:
+                break
+        except Exception:
+            pass
+        time.sleep(1)
+    if not url:
+        raise TimeoutError('ngrok tunnel URL not found within 60s:\n' + tail_text(tunnel_log_path))
+
+    set_status('ready', 'ready', tunnel_url=url)
+    print('TUNNEL_URL=' + url, flush=True)
+except Exception as exc:
+    detail = f'[{current_stage}] {exc}'
+    set_status('failed', current_stage, error=detail)
+    traceback.print_exc()
+    sys.exit(1)
 "@
 
 Write-Host "Uploading remote bootstrap script..."
@@ -391,13 +455,13 @@ $scriptBody = @{
 Invoke-RestMethod -Method Put -Uri "$RuntimeUrl/api/contents/content/start_3d_world_server.py" `
     -Headers $proxyHeaders -Body $scriptBody | Out-Null
 
-# Execute via Jupyter kernel WebSocket (with HTTP polling fallback for proxy drops)
+# Trigger bootstrap via Jupyter kernel WebSocket, then poll /content/3d_world_status.json
 $execHelper = @'
 import asyncio, json, sys, time, urllib.error, urllib.request, uuid
 import websockets
 
 url, token, remote_script_path, timeout_s, expected_nonce = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5]
-headers = {"X-Colab-Runtime-Proxy-Token": token}
+headers = {"X-Colab-Runtime-Proxy-Token": token, "Cache-Control": "no-cache"}
 session_uuid = str(uuid.uuid4())
 req = urllib.request.Request(
     f"{url}/api/sessions",
@@ -413,9 +477,12 @@ ws_url = (
     + f"/api/kernels/{kernel_id}/channels?session_id={session_uuid}"
 )
 remote_code = (
-    f"import subprocess, sys; "
-    f"subprocess.Popen([sys.executable, {remote_script_path!r}], "
-    f"stdout=open('/content/3d_world_bootstrap.log', 'wb'), stderr=subprocess.STDOUT)"
+    "import subprocess, sys; "
+    "subprocess.Popen("
+    f"[sys.executable, {remote_script_path!r}], "
+    "stdout=open('/content/3d_world_bootstrap.log', 'wb'), "
+    "stderr=subprocess.STDOUT, "
+    "start_new_session=True)"
 )
 
 async def trigger():
@@ -449,25 +516,55 @@ async def trigger():
                 raise
             await asyncio.sleep(2)
 
+def fetch_text(remote_path):
+    r = urllib.request.Request(f"{url}/files/content/{remote_path}?t={time.monotonic_ns()}", headers=headers)
+    with urllib.request.urlopen(r, timeout=10) as resp:
+        return resp.read().decode("utf-8", errors="replace")
+
+def dump_remote_logs():
+    for name in ("3d_world_bootstrap.log", "3d_world_server.log", "3d_world_tunnel.log"):
+        try:
+            tail = fetch_text(name)[-1500:]
+            if tail.strip():
+                print(f"--- {name} (tail) ---\n{tail}", file=sys.stderr, flush=True)
+        except Exception:
+            pass
+
 asyncio.run(trigger())
 
+last_stage = None
 deadline = time.monotonic() + timeout_s
 while time.monotonic() < deadline:
     try:
-        r = urllib.request.Request(f"{url}/files/content/3d_world_tunnel_url.txt", headers=headers)
-        with urllib.request.urlopen(r, timeout=10) as resp:
-            content = resp.read().decode().strip()
-            parts = content.split()
-            if len(parts) == 2 and parts[0] == expected_nonce and parts[1].startswith("https://"):
-                print("TUNNEL_URL=" + parts[1], flush=True)
-                sys.exit(0)
+        raw = fetch_text("3d_world_status.json").strip()
+        status = json.loads(raw)
+        if status.get("nonce") == expected_nonce:
+            stage = status.get("stage", "")
+            state = status.get("state", "")
+            if stage and stage != last_stage:
+                print(f"[colab] {stage}", flush=True)
+                last_stage = stage
+            if state == "failed":
+                print(f"Remote startup failed: {status.get('error', 'unknown error')}", file=sys.stderr, flush=True)
+                dump_remote_logs()
+                sys.exit(1)
+            if state == "ready":
+                tunnel_url = status.get("tunnel_url", "")
+                if tunnel_url.startswith("https://"):
+                    print("TUNNEL_URL=" + tunnel_url, flush=True)
+                    sys.exit(0)
     except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            raise RuntimeError(f"Colab proxy rejected polling request (HTTP {exc.code}).") from exc
         if exc.code != 404:
-            raise
-    except (TimeoutError, urllib.error.URLError, OSError):
+            print(f"[colab] transient HTTP {exc.code} while polling status", file=sys.stderr, flush=True)
+    except (TimeoutError, urllib.error.URLError, OSError, json.JSONDecodeError):
         pass
     time.sleep(2)
-raise TimeoutError("Timed out waiting for /content/3d_world_tunnel_url.txt on Colab")
+
+print("Timed out waiting for Colab server and tunnel status.", file=sys.stderr, flush=True)
+dump_remote_logs()
+sys.exit(1)
 '@
 
 Write-Host "Starting server and tunnel on Colab..."
@@ -475,6 +572,7 @@ $helperPath = Join-Path ([System.IO.Path]::GetTempPath()) ("colab-exec-" + [guid
 try {
     Set-Content -LiteralPath $helperPath -Value $execHelper -Encoding UTF8
     $outputLines = & python $helperPath $RuntimeUrl $RuntimeToken "/content/start_3d_world_server.py" $LaunchTimeoutSeconds $launchNonce
+    $outputLines | Where-Object { $_ -like "[colab]*" } | ForEach-Object { Write-Host $_ }
     if ($LASTEXITCODE -ne 0) {
         throw "Remote Colab server startup failed."
     }
@@ -487,20 +585,26 @@ if (-not $tunnelUrl) {
     throw "Could not extract TUNNEL_URL from Colab output."
 }
 
+$reachabilityTimeoutSeconds = 120
 Write-Host "Waiting for tunnel DNS and /health reachability ($tunnelUrl)..."
-$dnsDeadline = (Get-Date).AddSeconds(120)
+$dnsDeadline = (Get-Date).AddSeconds($reachabilityTimeoutSeconds)
 $reachable = $false
+$lastStatus = ""
+$attempt = 0
 while ((Get-Date) -lt $dnsDeadline) {
-    $status = (& curl.exe -s -o NUL -w "%{http_code}" --max-time 8 -H "Authorization: Bearer $sessionToken" -H "ngrok-skip-browser-warning: 1" "$tunnelUrl/health" 2>$null)
-    if ($status -eq "200") {
+    $attempt++
+    $lastStatus = (& curl.exe -s -o NUL -w "%{http_code}" --max-time 8 -H "Authorization: Bearer $sessionToken" -H "ngrok-skip-browser-warning: 1" "$tunnelUrl/health" 2>$null)
+    if ($lastStatus -eq "200") {
         $reachable = $true
         break
     }
-    & ipconfig /flushdns 2>$null | Out-Null
+    if ($attempt % 5 -eq 0) {
+        & ipconfig /flushdns 2>$null | Out-Null
+    }
     Start-Sleep -Seconds 2
 }
 if (-not $reachable) {
-    throw "Tunnel $tunnelUrl did not become reachable from this machine within 60 seconds."
+    throw "Tunnel $tunnelUrl did not become reachable from this machine within $reachabilityTimeoutSeconds seconds (last HTTP status: '$lastStatus')."
 }
 
 $dotEnvPath = Join-Path $clientDir ".env"
