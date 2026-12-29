@@ -3,6 +3,7 @@ import math
 from types import SimpleNamespace as NS
 
 def wrist_roi(pose,idx,width,height):
+    """Compute a pixel bounding box (x1, y1, x2, y2) around pose wrist `idx`, or None."""
     if not pose or len(pose)!=33:return None
     wrist=pose[idx]
     if wrist.visibility is None or wrist.visibility<.65 or not (0<=wrist.x<=1 and 0<=wrist.y<=1):return None
@@ -21,10 +22,12 @@ def wrist_roi(pose,idx,width,height):
     return x,y,x+side,y+side
 
 def remap_crop(points,roi,width,height):
+    """Map normalized landmarks from a cropped ROI back to full-frame normalized coordinates."""
     x,y,x2,y2=roi
     return [NS(x=(x+p.x*(x2-x))/width,y=(y+p.y*(y2-y))/height,z=p.z*(x2-x)/width) for p in points]
 
 def matching_wrist(points,pose,idx,aspect):
+    """Return True if the 21-point hand wrist matches pose wrist `idx` unambiguously."""
     if len(points)!=21:return False
     sw=abs(pose[11].x-pose[12].x)*aspect
     actual=pose[idx];other=pose[16 if idx==15 else 15]
@@ -72,10 +75,15 @@ class AdaptiveRoiSchedule:
         self.missing={}
         self.last_attempt=-1000
     def eligible(self,best,ts_ms):
+        """Return sides missing for at least `miss_ms`, or empty set if inside cooldown."""
         for side in ("left","right"):
             if side in best:self.missing.pop(side,None)
             else:self.missing.setdefault(side,ts_ms)
         if ts_ms-self.last_attempt<self.interval_ms:return set()
         return {s for s,t in self.missing.items() if ts_ms-t>=self.miss_ms}
-    def attempted(self,ts_ms):self.last_attempt=ts_ms
-    def reset(self):self.missing.clear()
+    def attempted(self,ts_ms):
+        """Record that an ROI rescue attempt ran at `ts_ms`."""
+        self.last_attempt=ts_ms
+    def reset(self):
+        """Clear tracked missing-hand start timestamps."""
+        self.missing.clear()

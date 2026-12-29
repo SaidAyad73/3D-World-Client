@@ -38,6 +38,7 @@ PosePt = namedtuple("PosePt", "x y z visibility")
 
 
 def ensure_models():
+    """Download required MediaPipe task model files if they are missing locally."""
     for name, url in MODELS.items():
         if not os.path.exists(name):
             print("Downloading", name, "...")
@@ -46,6 +47,7 @@ def ensure_models():
 
 # ------------------------------------------------ multi-person helpers
 def shoulder_width(pose):
+    """Return normalized horizontal distance between left and right pose shoulders."""
     return abs(pose[11].x - pose[12].x)
 
 
@@ -69,6 +71,8 @@ def hand_belongs(hand, pose, aspect, factor=0.9):
 
 
 class Tracker:
+    """Runs MediaPipe pose and hand landmarkers in parallel with One Euro smoothing."""
+
     def __init__(self, min_conf=0.5, mode="fast", hand_roi=False, adaptive_roi=False, **smooth_kwargs):
         if mode not in MODES:
             raise ValueError(f"mode must be one of {list(MODES)}")
@@ -185,6 +189,7 @@ class Tracker:
         return result
 
     def close(self):
+        """Shut down the worker thread pool and release MediaPipe landmarker resources."""
         self._pool.shutdown(wait=True)
         self._pose.close()
         self._hands.close()

@@ -3,6 +3,8 @@ from dataclasses import dataclass
 
 @dataclass
 class TrackingResult:
+    """Per-frame pose and hand landmarks, scores, and optional ROI rescue counters."""
+
     timestamp_ms: int
     pose: list = None
     pose_world: list = None

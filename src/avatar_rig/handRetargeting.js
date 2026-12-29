@@ -1,3 +1,6 @@
+/**
+ * Wrist and finger bone retargeting from MediaPipe 21-point hand landmarks with palm collision guarding.
+ */
 import * as THREE from 'three';
 import {FINGER_CHAINS} from './rigProfile.js';
 import {fingerFlex} from './member5.js';
@@ -6,8 +9,7 @@ import {segmentHitsEllipsoid} from './armSafety.js';
 const V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z);
 const rad=THREE.MathUtils.degToRad;
 const unit=v=>v.lengthSq()>1e-12?v.normalize():null;
-// x is anatomically toward the index finger, y toward the middle knuckle.
-// The cross product makes a proper rotation on BOTH hands (no reflection).
+/** Builds a proper right-handed palm basis quaternion from 21 hand landmarks (`+X` index, `+Y` middle knuckle). */
 export function palmBasis(points){
   if(!points||points.length!==21)return null;
   const y=unit(points[9].clone().sub(points[0]));
@@ -20,8 +22,7 @@ export function palmBasis(points){
   if(!z)return null;
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x,y,z)).normalize();
 }
-// Prefer metric world hand coordinates when the updated producer supplies them.
-// Old Member 5 messages use aspect-corrected relative image depth as a proxy.
+/** Extracts validated hand landmark points and palm basis, preferring metric world coordinates over image space. */
 export function handPoints(frame,side){
   const label=side.toLowerCase();
   const w=frame?.handsWorld?.[label],p=frame?.hands?.[label];
@@ -41,7 +42,7 @@ export function handPoints(frame,side){
   };
   return (finite(w)?decode(w,true):null)||decode(p,false);
 }
-// Small errors are smoothed; larger deliberate rotations converge faster.
+/** Computes an exponential smoothing factor that speeds up for larger angular errors. */
 export function adaptiveAlpha(dt,angle,base=13,peak=34,scale=.45){
   const rate=base+(peak-base)*Math.min(1,Math.max(0,angle/scale));
   return 1-Math.exp(-Math.max(0,dt)*rate);
@@ -50,6 +51,7 @@ function clampRotation(rest,target,max){
   const angle=rest.angleTo(target);
   return angle>max?rest.clone().slerp(target,max/angle):target;
 }
+/** Retargets left/right wrists and finger chains with outlier rejection, hold caching, and torso palm guarding. */
 export class HandRetargeter{
   constructor(root,bones,clips,safety=null){
     this.root=root;this.safety=safety;this.entries=[];this.wrists=[];

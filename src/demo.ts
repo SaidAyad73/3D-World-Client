@@ -1,3 +1,6 @@
+/**
+ * Built-in sample scene generator used as the initial playable environment.
+ */
 import type { Scene } from "./types";
 /** Open practice platform with a parcel in reach at spawn. */
 export function sampleScene() {

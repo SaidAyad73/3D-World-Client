@@ -1,3 +1,6 @@
+/**
+ * Direction-based upper-arm and forearm bone retargeting with torso collision guarding and emergency fallback.
+ */
 import * as THREE from 'three';
 import { ARM_CHAINS, segmentDirection } from './tracking.js';
 import {ArmSafety} from './armSafety.js';
@@ -7,6 +10,7 @@ import {adaptiveAlpha} from './handRetargeting.js';
  * Compute each desired segment in the current parent coordinate system.
  * Keep a rest-pose quaternion and rotate its rest direction onto the target.
  */
+/** Retargets left/right arm bone orientations from tracking vectors while enforcing `ArmSafety` constraints. */
 export class ArmRetargeter {
   constructor(root,bones,confidence=.5){
     this.root=root; this.confidence=confidence;

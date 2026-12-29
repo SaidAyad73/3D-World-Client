@@ -1,12 +1,18 @@
+/**
+ * HTTP clients for the 3D scene reconstruction backend and the local human tracking control service.
+ */
 import { apiVersion } from "./physics";
 import type { components } from "./contract";
 import type { Job, Scene, Candidate } from "./types";
 
+/** Physics component payload for a single object in a scene manifest. */
 export type PhysicsData = Scene["objects"][number]["physics"];
+/** Segmentation candidate extended with optional material and custom physics overrides. */
 export type CandidateExt = Candidate & {
   material?: string;
   physics?: PhysicsData;
 };
+/** Progress snapshot emitted while polling build jobs or downloading scene assets. */
 export type ProgressUpdate = {
   phase: "queued" | "building" | "downloading";
   stage: string;
@@ -14,7 +20,14 @@ export type ProgressUpdate = {
   detail?: string;
 };
 
+/** REST client for uploading media, refining masks, estimating physics, and fetching reconstructed scenes. */
 export class Service {
+  /**
+   * Creates a backend client after validating the server URL, bearer token, and request timeout.
+   * @param base Base HTTP(S) URL of the reconstruction server.
+   * @param token Bearer session token sent in the Authorization header.
+   * @param timeout Per-request timeout in seconds.
+   */
   constructor(
     private base: string,
     private token: string,
@@ -35,6 +48,13 @@ export class Service {
     this.base = base.replace(/\/+$/, "");
   }
 
+  /**
+   * Sends an authenticated request to the reconstruction server and parses JSON or binary responses.
+   * @param path Endpoint path relative to the base URL.
+   * @param body Optional JSON object or FormData payload.
+   * @param method HTTP method; defaults to POST when a body is provided, otherwise GET.
+   * @param binary When true, returns the response body as a `Uint8Array`.
+   */
   async request<T>(
     path: string,
     body?: FormData | object,
@@ -66,6 +86,12 @@ export class Service {
     }
   }
 
+  /**
+   * Polls a scene or generic job until it leaves the `queued` and `building` states.
+   * @param job Initial job record returned by the server.
+   * @param scene When true, polls `/scenes/{id}`; otherwise polls `/jobs/{id}`.
+   * @param onProgress Optional callback invoked before each polling interval.
+   */
   async wait(job: Job, scene: boolean, onProgress?: (u: ProgressUpdate) => void) {
     while (job.status === "queued" || job.status === "building") {
       onProgress?.({ phase: job.status, stage: job.stage, jobId: job.id });
@@ -76,11 +102,17 @@ export class Service {
     return job;
   }
 
+  /**
+   * Downloads a binary job artifact referenced as `<jobId>/<artifactName>`.
+   */
   artifact(ref: string) {
     const [id, name] = ref.split("/");
     return this.request<Uint8Array>("/jobs/" + id + "/artifacts/" + name, undefined, "GET", true);
   }
 
+  /**
+   * Checks server API compatibility, uploads source photos or video, and waits for candidate selection.
+   */
   async build(files: File[], onProgress?: (u: ProgressUpdate) => void) {
     const health = await this.request<components["schemas"]["Health"]>("/health");
     if (health.version !== apiVersion) throw Error("Incompatible API version " + health.version);
@@ -92,6 +124,9 @@ export class Service {
     return this.wait(await this.request<Job>("/scenes", data), true, onProgress);
   }
 
+  /**
+   * Requests SAM segmentation refinement from point prompts, a bounding box, or a text prompt.
+   */
   async refine(
     frame: string,
     prior: string | undefined,
@@ -110,6 +145,9 @@ export class Service {
     return job.candidates;
   }
 
+  /**
+   * Requests an estimated physics payload for an object given its label, dimensions, units, and material.
+   */
   async estimatePhysics(
     label: string,
     size: [number, number, number],
@@ -122,6 +160,9 @@ export class Service {
     return job.result as PhysicsData;
   }
 
+  /**
+   * Submits finalized candidate selections, waits for assembly, and downloads the manifest and GLB assets.
+   */
   async finish(id: string, objects: CandidateExt[], onProgress?: (u: ProgressUpdate) => void) {
     const root = "/scenes/" + id;
     const job = await this.wait(await this.request<Job>(root + "/selection", { objects }, "PUT"), true, onProgress);
@@ -145,8 +186,12 @@ export class Service {
   }
 }
 
+/** REST client for controlling the local human tracking worker and locating its video stream. */
 export class TrackingService {
   private base: string;
+  /**
+   * Creates a tracking service client after validating the HTTP(S) base URL and timeout.
+   */
   constructor(base: string, private timeout = 15) {
     const url = new URL(base);
     if (
@@ -177,18 +222,23 @@ export class TrackingService {
     if (!response.ok) throw Error(response.status + " " + (await response.text()));
     return (await response.json()) as T;
   }
+  /** Returns the current status of the local tracking worker. */
   status() {
     return this.request<components["schemas"]["TrackingStatus"]>("/tracking/status", "GET");
   }
+  /** Starts the local tracking worker with optional camera configuration. */
   start(config?: components["schemas"]["TrackingConfig"]) {
     return this.request<components["schemas"]["TrackingStatus"]>("/tracking/start", "POST", config);
   }
+  /** Stops the running local tracking worker. */
   stop() {
     return this.request<components["schemas"]["TrackingStatus"]>("/tracking/stop", "POST");
   }
+  /** Lists camera indices available to the local tracking service. */
   cameras() {
     return this.request<components["schemas"]["CamerasResponse"]>("/tracking/cameras", "GET");
   }
+  /** Returns the URL of the mirrored MJPEG camera stream. */
   videoUrl() {
     return `${this.base}/tracking/video`;
   }

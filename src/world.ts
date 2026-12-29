@@ -1,3 +1,7 @@
+/**
+ * Playable Three.js + Rapier3D runtime for loading a validated scene bundle, stepping physics,
+ * driving the avatar from keyboard or live tracking input, and grabbing/throwing dynamic objects.
+ */
 import { behavior } from './physics'
 import * as T from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
@@ -9,6 +13,7 @@ type Prop = Scene['objects'][number]
 type Item = { prop: Prop; mesh: T.Object3D; body: R.RigidBody; radius: number }
 const vector = (v: R.Vector) => new T.Vector3(v.x, v.y, v.z)
 
+/** Flattens all mesh geometry under `root` into root-local vertex and triangle index buffers. */
 function extractMeshGeometry(root: T.Object3D): {
   vertices: Float32Array;
   indices: Uint32Array;
@@ -51,6 +56,7 @@ function extractMeshGeometry(root: T.Object3D): {
   };
 }
 
+/** Subsamples a flat XYZ vertex buffer by uniform stride when it exceeds `maxPoints`. */
 function sampleVertices(vertices: Float32Array, maxPoints: number): Float32Array {
   const count = vertices.length / 3;
   if (count <= maxPoints) return vertices;
@@ -63,6 +69,10 @@ function sampleVertices(vertices: Float32Array, maxPoints: number): Float32Array
   return new Float32Array(sampled);
 }
 
+/**
+ * Builds a Rapier collider descriptor for a scene prop: trimesh for static GLBs,
+ * convex hull for dynamic GLBs, or cuboid fallback when geometry is missing or degenerate.
+ */
 function buildCollider(
   prop: Prop,
   mesh: T.Object3D,
@@ -93,6 +103,7 @@ function buildCollider(
   return hull;
 }
 
+/** Disposes geometries, shadow maps, textures, ImageBitmaps, and materials inside a Three.js scene. */
 function releaseScene(scene: T.Scene) {
   const materials = new Set<T.Material>()
   scene.traverse(node => {
@@ -113,6 +124,10 @@ function releaseScene(scene: T.Scene) {
   }
 }
 
+/**
+ * Initializes the Rapier physics world, Three.js renderer, scene props, and avatar controller,
+ * starts the animation loop, and returns a `cleanup` callback plus the `tracking` controller.
+ */
 export async function play(canvas: HTMLCanvasElement, scene: Scene,
                            files: Record<string, Uint8Array>, status: (text: string) => void, warnings: Set<string>,
                            onTrackingStatus?: (text: string) => void): Promise<{ cleanup: () => void; tracking: TrackingController }> {

@@ -2,11 +2,22 @@
 .SYNOPSIS
     Launches the Vite client dev server and the local human tracking HTTP control service.
 
+.DESCRIPTION
+    Optionally updates client/.env with server connection settings, stops any existing listeners on
+    the local service ports, starts human_tracking/server.py and the Vite dev server, and tears both
+    down when either exits or the script is interrupted.
+
 .PARAMETER TrackingHost
     Host for the local human tracking HTTP server (optional; defaults to TRACKING_HOST env var or server.py default).
 
 .PARAMETER TrackingPort
     Port for the local human tracking HTTP server (optional; defaults to TRACKING_PORT env var or server.py default).
+
+.PARAMETER ServerUrl
+    Backend reconstruction server URL to write to client/.env as VITE_SERVER_URL (optional; defaults to VITE_SERVER_URL env var).
+
+.PARAMETER SessionToken
+    Bearer session token to write to client/.env as VITE_SESSION_TOKEN (optional; defaults to VITE_SESSION_TOKEN env var).
 #>
 param(
     [string]$TrackingHost = $env:TRACKING_HOST,

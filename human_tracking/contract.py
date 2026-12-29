@@ -7,6 +7,7 @@ HANDS = (None, "left", "right")
 
 
 def _clamp(v, lo=-1.0, hi=1.0):
+    """Clamp numeric value `v` to the inclusive range [`lo`, `hi`]."""
     return max(lo, min(hi, float(v)))
 
 
@@ -35,11 +36,13 @@ def control_event(timestamp_ms, action="idle", direction=(0.0, 0.0, 0.0),
 
 
 def _pose_point(lm):
+    """Serialize a pose landmark with optional visibility."""
     return {"x": lm.x, "y": lm.y, "z": lm.z,
             "visibility": getattr(lm, "visibility", None)}
 
 
 def _point(lm):
+    """Serialize a 3D landmark to x/y/z coordinates."""
     return {"x": lm.x, "y": lm.y, "z": lm.z}
 
 

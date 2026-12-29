@@ -4,6 +4,7 @@
  * Hold ambiguous or changing mappings rather than feed an inverted arm pose.
  */
 const visible=p=>p&&Number.isFinite(p.visibility)&&p.visibility>=.65;
+/** Infers whether raw MediaPipe left/right pose indices should be swapped from frontal shoulder/hip geometry. */
 export function inferPoseSwap(message,mirrored,width=640,height=480){
   const p=message.pose;
   if(p?.length!==33||![11,12,0].every(i=>visible(p[i])))return null;
@@ -20,6 +21,7 @@ export function inferPoseSwap(message,mirrored,width=640,height=480){
   }
   return dx*(mirrored?-1:1)<0;
 }
+/** Stateful vote-based calibrator that locks pose side mapping once a frontal pose is confirmed. */
 export class CoordinateCalibrator{
   constructor(options={}){this.configure(options);}
   configure(options={}){

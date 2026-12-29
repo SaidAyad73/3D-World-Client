@@ -1,8 +1,12 @@
+/**
+ * Avatar loading, live MediaPipe tracking integration, torso-lean locomotion input, and UI monitor snapshots.
+ */
 import * as T from 'three'
 import { loadAvatar } from './avatar_rig/avatarRuntime.js'
 import { Member5Session } from './avatar_rig/member5.js'
 import { LiveSocket } from './avatar_rig/liveSocket.js'
 
+/** Normalized locomotion and grab input derived from live body tracking. */
 export interface TrackingInput {
   moveX: number
   moveZ: number
@@ -11,6 +15,7 @@ export interface TrackingInput {
   calibrated: boolean
 }
 
+/** Snapshot of connection, calibration, and landmark state for the tracking overlay monitor. */
 export interface TrackingMonitorSnapshot {
   connected: boolean
   inFrame: boolean
@@ -29,6 +34,7 @@ export interface TrackingMonitorSnapshot {
   hands: { left: { x: number; y: number; z: number }[]; right: { x: number; y: number; z: number }[] } | null
 }
 
+/** Imperative controls exposed to the UI for managing the live tracking WebSocket and calibration. */
 export interface TrackingController {
   connect: (url: string) => void
   disconnect: () => void
@@ -61,12 +67,14 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v))
 }
 
+/** Maps an axis offset to `[-1, 1]` using a deadzone and full-deflection threshold. */
 function shapeAxis(value: number, deadzone: number, full: number): number {
   const mag = Math.abs(value)
   if (mag <= deadzone) return 0
   return Math.sign(value) * clamp((mag - deadzone) / (full - deadzone), 0, 1)
 }
 
+/** Computes shoulder-minus-hip lean offset in metric world space when visible, or image-space X fallback. */
 function torsoOffset(frame: LandmarkFrame | null): { x: number; z: number; world: boolean } | null {
   if (!frame || !frame.bodyDetected) return null
 
@@ -99,6 +107,10 @@ function torsoOffset(frame: LandmarkFrame | null): { x: number; z: number; world
   return null
 }
 
+/**
+ * Loads the Mixamo avatar rig, binds a live tracking session and WebSocket client,
+ * and returns the scene root, animation updater, tracking input reader, and monitor controls.
+ */
 export async function createAvatar(
   assetUrl = `${import.meta.env.BASE_URL}assets/mixamo.glb`,
   onTrackingStatus?: (status: string) => void,

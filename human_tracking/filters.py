@@ -15,12 +15,14 @@ class OneEuroFilter:
         self.reset()
 
     def reset(self):
+        """Clear stored filter state and timestamp."""
         self._x = None
         self._dx = 0.0
         self._t = None
 
     @staticmethod
     def _alpha(cutoff, dt):
+        """Compute the exponential smoothing factor for cutoff frequency and step size."""
         tau = 1.0 / (2.0 * math.pi * cutoff)
         return 1.0 / (1.0 + tau / dt)
 
@@ -48,11 +50,13 @@ class LandmarkSmoother:
                          for _ in range(n_points)]
 
     def reset(self):
+        """Reset all per-point coordinate filters."""
         for fs in self._filters:
             for f in fs:
                 f.reset()
 
     def __call__(self, points, t):
+        """Filter each (x, y, z) point at timestamp `t` (seconds)."""
         return [tuple(f(v, t) for f, v in zip(fs, p))
                 for fs, p in zip(self._filters, points)]
 

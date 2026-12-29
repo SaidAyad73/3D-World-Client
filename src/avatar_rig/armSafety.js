@@ -1,6 +1,10 @@
+/**
+ * Joint-cone limits and torso/head ellipsoid collision guard for retargeted arm segments.
+ */
 import * as THREE from 'three';
 const V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z);
 const clamp=THREE.MathUtils.clamp;
+/** Maximum allowed shoulder and elbow cone angles in degrees. */
 export const LIMITS=Object.freeze({shoulder:150,elbow:150});
 const rad=THREE.MathUtils.degToRad;
 /** Project a unit direction onto a circular cone; preserves the nearest
@@ -15,14 +19,14 @@ export function limitCone(direction,axis,degrees,preferred=V(0,0,1)){
   if(tangent.lengthSq()<1e-10)tangent.set(1,0,0).addScaledVector(a,-a.x);
   return a.multiplyScalar(cos).addScaledVector(tangent.normalize(),Math.sin(rad(degrees))).normalize();
 }
-// Root-local oriented ellipsoid proxy. Test the entire segment analytically
-// against an ellipsoid inflated by a capsule radius; no point-only sampling.
+/** Tests whether segment `[a, b]` (starting at fraction `skip`) intersects an ellipsoid inflated by `radius`. */
 export function segmentHitsEllipsoid(a,b,box,radius=0,skip=0){
   const q=p=>{const d=p.clone().sub(box.center);return V(d.dot(box.x)/(box.rx+radius),d.dot(box.y)/(box.ry+radius),d.dot(box.z)/(box.rz+radius));};
   const u=q(a.clone().lerp(b,skip)),v=q(b),d=v.sub(u);
   const t=d.lengthSq()>1e-12?clamp(-u.dot(d)/d.lengthSq(),0,1):0;
   return u.addScaledVector(d,t).lengthSq()<1-1e-7;
 }
+/** Tracks torso/head proxy ellipsoids and enforces angular limits and non-penetration on arm bones. */
 export class ArmSafety{
   constructor(root,bones){
     this.root=root;this.bones=bones;this.torso=null;

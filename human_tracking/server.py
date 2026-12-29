@@ -30,6 +30,8 @@ from output import MultiSink
 
 
 class TrackingConfig(BaseModel):
+    """Request payload configuring camera capture, tracker, and WebSocket stream."""
+
     camera: int = Field(default=0, ge=0)
     width: int = Field(default=640, gt=0)
     height: int = Field(default=480, gt=0)
@@ -46,21 +48,29 @@ class TrackingConfig(BaseModel):
 
 
 class TrackingStatus(BaseModel):
+    """Current running state, WebSocket URL, and last error for the worker."""
+
     running: bool
     ws_url: Optional[str] = None
     error: Optional[str] = None
 
 
 class CameraInfo(BaseModel):
+    """Metadata describing an accessible camera device."""
+
     index: int
     name: str
 
 
 class CamerasResponse(BaseModel):
+    """Response listing available camera devices."""
+
     cameras: list[CameraInfo]
 
 
 class TrackingWorker:
+    """Manages a background camera-tracking thread and its latest JPEG preview frame."""
+
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -72,6 +82,7 @@ class TrackingWorker:
         self._frame_cond = threading.Condition()
 
     def status(self) -> TrackingStatus:
+        """Return whether the worker thread is alive, clearing `ws_url` if stopped."""
         with self._lock:
             alive = self._thread is not None and self._thread.is_alive()
             if not alive:
@@ -79,12 +90,14 @@ class TrackingWorker:
             return TrackingStatus(running=alive, ws_url=self._ws_url, error=self._error)
 
     def get_frame(self, last_seq: int, timeout: float = 1.0) -> tuple[int, Optional[bytes]]:
+        """Wait up to `timeout` seconds for a frame newer than `last_seq` and return `(seq, jpeg)`."""
         with self._frame_cond:
             if self._frame_seq == last_seq:
                 self._frame_cond.wait(timeout=timeout)
             return self._frame_seq, self._latest_jpeg
 
     def start(self, config: TrackingConfig) -> TrackingStatus:
+        """Start the background tracking pipeline using `config`, or return status if running."""
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
                 return TrackingStatus(running=True, ws_url=self._ws_url, error=None)
@@ -216,6 +229,7 @@ class TrackingWorker:
         return current
 
     def stop(self) -> TrackingStatus:
+        """Signal the tracking thread to stop, wait for exit, and return stopped status."""
         with self._lock:
             thread = self._thread
             self._stop.set()
@@ -229,6 +243,7 @@ class TrackingWorker:
 
 
 def list_cameras(max_index: int = 5) -> list[CameraInfo]:
+    """Probe camera indices `0..max_index - 1` and return those that can be opened."""
     import cv2
 
     found: list[CameraInfo] = []
@@ -243,6 +258,7 @@ def list_cameras(max_index: int = 5) -> list[CameraInfo]:
 
 
 def create_app() -> FastAPI:
+    """Create and configure the FastAPI control application for human tracking."""
     app = FastAPI(title="Human Tracking Control API", version="1.0.0")
     raw_origins = os.environ.get("TRACKING_CORS_ORIGINS", "")
     origins = [o.strip() for o in raw_origins.split(",") if o.strip()]
@@ -304,6 +320,7 @@ app = create_app()
 
 
 def main() -> None:
+    """Parse CLI host/port arguments and run the FastAPI server with uvicorn."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default=os.environ.get("TRACKING_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("TRACKING_PORT", "8766")))

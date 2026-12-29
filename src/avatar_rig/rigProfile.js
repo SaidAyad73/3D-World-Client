@@ -1,6 +1,10 @@
+/**
+ * Skeleton bone-name normalization and canonical alias resolution for Atlas and Mixamo-compatible humanoid rigs.
+ */
 // Mixamo prefixes may be sanitized by glTF or Three.js. Keep the actual names
 // for AnimationMixer tracks and expose canonical member-1 aliases separately.
 const normalize = s => s.toLowerCase().replace(/[^a-z0-9]/g,'').replace(/^mixamorig\d*/, '');
+/** Canonical bone name mapped to accepted raw rig bone aliases. */
 export const aliases = {
   Root:['Root'], Hips:['Hips'], Spine:['Spine'], Chest:['Chest','Spine2','Spine1'],
   Neck:['Neck'],Head:['Head']
@@ -16,6 +20,7 @@ for(const s of ['Left','Right']){
     Pinky:['Pinky','HandPinky1'],PinkyTip:['PinkyTip','HandPinky2'],Pinky3:['Pinky3','HandPinky3']
   })) aliases[s+canonical]=alternatives.map(a=>s+a);
 }
+/** Maps raw rig bones to canonical names, validates required humanoid limbs, and identifies the rig kind. */
 export function resolveRig(rawBones){
   const indexed=new Map([...rawBones].map(([n,b])=>[normalize(n),b]));
   const bones=new Map(rawBones);
@@ -30,6 +35,7 @@ export function resolveRig(rawBones){
       if(!bones.has(side+suffix))throw Error('Rig does not contain '+side+suffix+' (Atlas or standard Mixamo skeleton required).');
   return {bones,kind:[...rawBones.keys()].some(n=>/mixamorig/i.test(n))?'Mixamo-compatible':'Atlas / canonical humanoid'};
 }
+/** Landmark index chains (base to tip) for each of the five fingers. */
 export const FINGER_CHAINS=[
   {name:'Thumb',points:[1,2,3,4]},
   {name:'Index',points:[5,6,7,8]},

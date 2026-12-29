@@ -1,14 +1,20 @@
+/**
+ * Canonical 17-point COCO frame validation, segment direction math, and synthetic test pose generator.
+ */
 // Canonical 17-point representation for Atlas demo and Member 5 adapter.
+/** Landmark index constants for the 17-point COCO skeleton layout. */
 export const COCO = Object.freeze({
   nose:0,leftEye:1,rightEye:2,leftEar:3,rightEar:4,
   leftShoulder:5,rightShoulder:6,leftElbow:7,rightElbow:8,
   leftWrist:9,rightWrist:10,leftHip:11,rightHip:12,
   leftKnee:13,rightKnee:14,leftAnkle:15,rightAnkle:16
 });
+/** Arm bone name triples paired with their corresponding COCO keypoint indices. */
 export const ARM_CHAINS = [
   {side:'Left', bones:['LeftUpperArm','LeftForeArm','LeftHand'], indices:[5,7,9]},
   {side:'Right',bones:['RightUpperArm','RightForeArm','RightHand'],indices:[6,8,10]}
 ];
+/** Validates a v1 tracking frame and throws if required metadata or keypoint bounds are invalid. */
 export function validateFrame(f) {
   if (!f || f.schemaVersion !== 1 || !Number.isFinite(f.timestamp) ||
       !Number.isFinite(f.image?.width) || f.image.width <= 0 ||
@@ -25,8 +31,10 @@ export function validateFrame(f) {
     throw Error('Malformed world keypoints.');
   return f;
 }
-// Camera plane +X to screen right after undoing mirroring, +Y up,
-// +Z toward camera. Image dimensions correct normalized coordinate distortion.
+/**
+ * Computes a unit direction vector from keypoint `a` to `b`, preferring 3D world keypoints
+ * and falling back to aspect-corrected image-plane coordinates.
+ */
 export function segmentDirection(frame, a, b, minConfidence=.5) {
   const A=frame.keypoints[a], B=frame.keypoints[b];
   if (Math.min(A[2],B[2])<minConfidence) return null;
@@ -44,6 +52,7 @@ export function segmentDirection(frame, a, b, minConfidence=.5) {
   const length=Math.hypot(dx,dy);
   return length>1e-5 ? [dx/length,dy/length,0] : null;
 }
+/** Generates a synthetic v1 tracking frame for offline testing and safety guard demonstrations. */
 export function demoFrame(name='neutral', t=0){
   // Synthetic, physically plausible screen-plane points; not YOLO inference.
   const k=[

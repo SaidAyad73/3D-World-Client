@@ -1,6 +1,10 @@
+/**
+ * Scene archive validation, ZIP export, and ZIP import using `fflate`.
+ */
 import { upgradeArchive, validatePhysics } from "./physics";
 import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
 import type { Scene } from "./types";
+/** In-memory scene manifest paired with its binary GLB asset buffers. */
 export type Bundle = { scene: Scene; files: Record<string, Uint8Array> };
 /** Check transforms, physics and binary asset boundaries before creating bodies. */
 export function validate(bundle: Bundle) {
@@ -55,6 +59,7 @@ export function validate(bundle: Bundle) {
   }
   return bundle;
 }
+/** Packages a scene manifest and its GLB files into `scene.zip` and triggers a browser download. */
 export function pack({ scene, files }: Bundle) {
   const data = zipSync(
     { ...files, "manifest.json": strToU8(JSON.stringify(scene)) },
@@ -68,6 +73,7 @@ export function pack({ scene, files }: Bundle) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+/** Unzips a scene archive, upgrades legacy v1 manifests in memory, and validates the resulting bundle. */
 export async function unpack(file: File) {
   const seen = new Set<string>();
   const files = unzipSync(new Uint8Array(await file.arrayBuffer()), {

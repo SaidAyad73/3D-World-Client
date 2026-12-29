@@ -54,6 +54,7 @@ class Stats:
         self._last = None
 
     def record(self, now_s, latency_ms, has_body, has_hand):
+        """Record per-frame timestamp, processing latency, and detection flags."""
         if self._last is not None:
             self.frame_dt_ms.append((now_s - self._last) * 1000.0)
         self._last = now_s
@@ -63,6 +64,7 @@ class Stats:
         self.hand_ok += bool(has_hand)
 
     def summary(self):
+        """Return a human-readable summary of latency, FPS, and detection rates."""
         if not self.frames:
             return "no frames processed"
         lat = sorted(self.latency_ms)
@@ -168,15 +170,18 @@ class ConsoleSink:
     """Prints grab / release events (the important ones) to the terminal."""
 
     def send(self, message):
+        """Print grab and release control events with timestamp, hand, and confidence."""
         if message["type"] == "control" and message["action"] in ("grab", "release"):
             print(f"[{message['timestamp'] / 1000:7.2f}s] {message['action'].upper():<8} "
                   f"hand={message['hand']} conf={message['confidence']:.2f}")
 
     def close(self):
+        """No-op to satisfy the sink interface."""
         pass
 
 
 def _draw_preview(cv2, frame, result, event, engine, fps):
+    """Overlay tracked landmarks and calibration/guard status text onto `frame`."""
     h, w = frame.shape[:2]
 
     def px(p):
@@ -235,6 +240,7 @@ def _draw_preview(cv2, frame, result, event, engine, fps):
 
 
 def main():
+    """Parse CLI arguments and run the real-time camera tracking loop."""
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--camera", type=int, default=0)

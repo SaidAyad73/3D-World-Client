@@ -1,8 +1,13 @@
+/**
+ * Schema-backed validation, runtime behavior resolution, default generation, and v1-to-v2 migration
+ * for object physics components defined in `openapi.yaml`.
+ */
 import Ajv from "ajv/dist/2020";
 import contract from "../openapi.yaml?raw";
 import type { Scene } from "./types";
 
 const spec = JSON.parse(contract);
+/** API contract version read from the bundled OpenAPI specification. */
 export const apiVersion: string = spec.info.version;
 const schema = spec.components.schemas.Physics;
 const validate = new Ajv({ ownProperties: true }).compile(schema);

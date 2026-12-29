@@ -1,5 +1,6 @@
 /** Browser WebSocket client for the tracker server, with explicit connect /
  * disconnect. No camera permission or dependency on Python from the browser. */
+/** WebSocket client for connecting to the local tracking server with explicit lifecycle callbacks. */
 export class LiveSocket{
   constructor({onMessage,onStatus},Socket=globalThis.WebSocket){
     this.onMessage=onMessage;this.onStatus=onStatus;this.Socket=Socket;this.socket=null;

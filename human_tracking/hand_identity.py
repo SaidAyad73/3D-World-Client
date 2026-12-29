@@ -10,6 +10,11 @@ SIDES=("left","right")
 WRISTS={"left":16,"right":15}
 
 def stabilize_hands(result,aspect=4/3):
+    """Reassign left/right hands when visible body wrists strongly indicate a swap.
+
+    Mutates `result` in place (image/world landmarks and score move together).
+    Returns the number of reassigned hands (0 if unchanged or ambiguous).
+    """
     pose=result.pose
     if not pose or len(pose)!=33:return 0
     if any(getattr(pose[i],"visibility",0.) is None or pose[i].visibility<.65 for i in (11,12,15,16)):return 0

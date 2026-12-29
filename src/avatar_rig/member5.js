@@ -3,12 +3,14 @@ import {CoordinateCalibrator} from './calibration.js';
  * mirrored MediaPipe 33-point poses and separate 21-point hands, NOT YOLO.
  * Legacy COCO demo remains supported for independent testing.
  */
+/** Index mapping from MediaPipe 33-point pose landmarks to canonical 17-point COCO order. */
 export const MP_TO_COCO=[0,2,5,7,8,11,12,13,14,15,16,23,24,25,26,27,28];
 const SIDES=[0,2,1,4,3,6,5,8,7,10,9,12,11,14,13,16,15];
 const finite=Number.isFinite;
 const clamp=(x,l=0,h=1)=>Math.max(l,Math.min(h,x));
 const validPoint=p=>p&&[p.x,p.y,p.z].every(finite);
 const validArray=(a,n)=>Array.isArray(a)&&(a.length===0||a.length===n);
+/** Validates a Member 5 v1.0 `landmarks` or `control` message and throws on malformed fields. */
 export function validateMember5(m){
   if(!m||m.version!=='1.0'||!finite(m.timestamp)||m.timestamp<0)
     throw Error('Expected Member 5 v1.0 message with nonnegative timestamp.');
@@ -32,7 +34,9 @@ export function validateMember5(m){
   }else throw Error('Unknown Member 5 message type.');
   return m;
 }
+/** Default camera dimensions and mirroring assumptions for incoming tracking frames. */
 export const DEFAULT_CAMERA={width:640,height:480,mirrored:true,swapPoseSides:true};
+/** Converts a validated Member 5 `landmarks` message into the internal v1 17-point frame format. */
 export function adaptLandmarks(message,options={}){
   const m=validateMember5(message);
   if(m.type!=='landmarks')throw Error('Expected landmarks message.');
@@ -59,6 +63,7 @@ export function adaptLandmarks(message,options={}){
 }
 // Persistent control state, separate from the event edge. Important:
 // Member 5 repeats move/idle even while grabbing, and release must always win.
+/** Maintains calibrated tracking state, monotonic message ordering, and control timeouts for an avatar runtime. */
 export class Member5Session {
   constructor(runtime,opts={}){
     this.runtime=runtime;this.options={...DEFAULT_CAMERA,...opts,swapPoseSides:opts.swapPoseSides??(opts.mirrored??DEFAULT_CAMERA.mirrored)};
@@ -122,8 +127,7 @@ export class Member5Session {
     this.runtime.setLiveControl({holding:false,moving:false,hand:'right'});
   }
 }
-// Normalized hand coordinates: hand z is relative depth, on approx x scale.
-// Joint-flexion proxy (not metric 3D tracking); no new gesture detector.
+/** Estimates normalized `[0, 1]` flexion ratios for a 4-point finger chain using relative image coordinates. */
 export function fingerFlex(points,chain,width=640,height=480){
   if(!Array.isArray(points)||points.length!==21||!points.every(validPoint))return null;
   const [a,b,c,d]=chain.map(i=>points[i]);

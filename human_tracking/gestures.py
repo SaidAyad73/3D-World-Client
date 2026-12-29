@@ -11,6 +11,7 @@ MCPS = (5, 9, 13, 17)                                 # index..pinky knuckles
 
 
 def _dist(a, b, aspect=1.0, world=False):
+    """Euclidean distance between two landmarks; ignores z unless `world` is True."""
     return math.sqrt(((a.x-b.x)*aspect)**2+(a.y-b.y)**2+((a.z-b.z)**2 if world else 0.0))
 
 
@@ -40,14 +41,17 @@ class GrabDetector:
         self.reset()
 
     def reset(self):
+        """Clear latched grab state and debounce counter."""
         self.active = False
         self._count = 0
 
     def interrupt(self):
+        """Reset the debounce counter without changing latched state."""
         self._count = 0
 
     @staticmethod
     def pinch_ratio(hand, aspect=1.0, world=False):
+        """Thumb-to-index tip distance normalized by palm length, or None if degenerate."""
         palm = _dist(hand[WRIST], hand[MIDDLE_MCP], aspect, world)
         if palm < 1e-6:
             return None
@@ -55,6 +59,7 @@ class GrabDetector:
 
     @staticmethod
     def fist_ratio(hand, aspect=1.0, world=False):
+        """Mean wrist-to-fingertip distance normalized by wrist-to-MCP length, or None."""
         vals = []
         for tip, mcp in zip(TIPS, MCPS):
             base = _dist(hand[WRIST], hand[mcp], aspect, world)
@@ -91,15 +96,18 @@ class SplitGrabDetector(GrabDetector):
     Each mode still requires consecutive valid frames and hysteresis.
     """
     def reset(self):
+        """Reset both pinch and fist latches and their debounce counters."""
         super().reset()
         self._modes = [False, False]
         self._mode_counts = [0, 0]
 
     def interrupt(self):
+        """Clear pending debounce counts for both pinch and fist modes."""
         super().interrupt()
         self._mode_counts = [0, 0]
 
     def update(self, hand, aspect=1., world=False):
+        """Update pinch and fist latches independently; return 'grab', 'release', or None."""
         pr=self.pinch_ratio(hand,aspect,world)
         fr=self.fist_ratio(hand,aspect,world)
         if pr is None or fr is None:
@@ -123,11 +131,13 @@ class HybridGrabDetector(SplitGrabDetector):
     """V3.7: keep independent pinch/fist latches; rescue projected pinch only
     with supporting metric geometry. Do not change locomotion or timeout."""
     def reset(self):
+        """Reset latch state and clear the last recorded pinch evidence."""
         super().reset()
         self.evidence = {}
 
     @staticmethod
     def palm_area(hand, aspect):
+        """Normalized projected palm parallelogram area used to reject edge-on views."""
         # Projected palm parallelogram area / squared palm length; small
         # values indicate an edge-on/degenerate observation.
         u = ((hand[9].x-hand[0].x)*aspect, hand[9].y-hand[0].y)
@@ -137,6 +147,7 @@ class HybridGrabDetector(SplitGrabDetector):
 
     @staticmethod
     def index_bend(points):
+        """Sum of the two index finger joint flexion angles in degrees."""
         def angle(a,b,c):
             u=[getattr(b,k)-getattr(a,k) for k in "xyz"]
             v=[getattr(c,k)-getattr(b,k) for k in "xyz"]
@@ -145,9 +156,11 @@ class HybridGrabDetector(SplitGrabDetector):
         return angle(points[5],points[6],points[7])+angle(points[6],points[7],points[8])
 
     def _pinch_veto(self,p2,p3,area,active):
+        """Return True when a frontal open image observation vetoes a world pinch."""
         return area>=.38 and p2>.55 and p3>.30
 
     def update_observations(self, image, world, aspect):
+        """Update grab state from paired image and optional world hand landmarks."""
         p2=self.pinch_ratio(image,aspect,False)
         p3=self.pinch_ratio(world,1.,True) if world else None
         fr=self.fist_ratio(world,1.,True) if world else self.fist_ratio(image,aspect,False)
@@ -191,17 +204,22 @@ class HybridGrabDetector(SplitGrabDetector):
 
 # V3.8: improve evidence consistency and bridge an in-flight mode handoff.
 class ReliableHybridGrabDetector(HybridGrabDetector):
+    """Hybrid grab detector with stricter pinch-start veto and mode handoff bridging."""
+
     def reset(self):
+        """Reset latch state and mode-handoff frame counter."""
         super().reset()
         self._handoff_frames=0
 
     def _pinch_veto(self,p2,p3,area,active):
+        """Also block starting a pinch when a frontal palm is clearly open in 2D."""
         # A visibly open frontal hand may have a spurious low metric distance,
         # particularly after occlusion. Do not START a pinch on contradictory
         # evidence. Existing latches retain V3.7's release hysteresis.
         return super()._pinch_veto(p2,p3,area,active) or (not active and area>=.38 and p2>.65)
 
     def update_observations(self,image,world,aspect):
+        """Update grab state and bridge up to two frames during an in-flight mode handoff."""
         was=self.active
         edge=super().update_observations(image,world,aspect)
         if self.active:
@@ -251,6 +269,7 @@ class MoveEstimator:
 
     @property
     def calibrated(self):
+        """True once neutral reference values have been captured."""
         return self.sw0 is not None
 
     @property
@@ -260,6 +279,7 @@ class MoveEstimator:
 
     @property
     def progress(self):
+        """Calibration or countdown completion fraction in [0.0, 1.0]."""
         if self.calibrated:
             return 1.0
         if self.waiting:
@@ -267,6 +287,7 @@ class MoveEstimator:
         return len(self._samples) / self.calib_frames
 
     def _measure(self, pose):
+        """Extract shoulder center/width and optional face, hip, and torso measurements."""
         l, r = pose[L_SH], pose[R_SH]
         if min(l.visibility, r.visibility) < self.vis_min:
             return None
@@ -288,6 +309,7 @@ class MoveEstimator:
         return cx, sw, fh, hw, th
 
     def update(self, pose):
+        """Calibrate from neutral frames or return (x, 0, z) displacement direction."""
         zero = (0.0, 0.0, 0.0)
         m = self._measure(pose)
         if m is None:
@@ -331,6 +353,7 @@ class MoveEstimator:
                 self._axis(1, depth, self.dead_z, self.full_z))
 
     def _axis(self, i, value, dead, full):
+        """Apply hysteresis, debounce, and linear ramp shaping to one motion axis."""
         if abs(value) <= .65*dead:
             self._motion[i] = self._pending[i] = self._counts[i] = 0
             return 0.0
@@ -365,6 +388,7 @@ class TorsoLeanEstimator(MoveEstimator):
                          full_z=full_z, debounce=debounce)
 
     def reset(self):
+        """Reset calibration baselines and clear lean state."""
         super().reset()
         self.x0 = self.z0 = None
         self.valid = False
@@ -372,14 +396,17 @@ class TorsoLeanEstimator(MoveEstimator):
 
     @property
     def calibrated(self):
+        """True once neutral lateral torso lean has been calibrated."""
         return self.x0 is not None
 
     def clear_motion(self):
+        """Zero active motion, pending direction, and debounce counters on both axes."""
         self._motion = [0, 0]
         self._pending = [0, 0]
         self._counts = [0, 0]
 
     def _lean(self, pose, pose_world, aspect):
+        """Compute lateral image lean, metric depth lean, shoulder width, and torso height."""
         ids = (11, 12, 23, 24)
         if not pose or len(pose) != 33:
             return None
@@ -404,6 +431,7 @@ class TorsoLeanEstimator(MoveEstimator):
         return x, z, sw, dy
 
     def update(self, pose, pose_world=None, aspect=4/3):
+        """Calibrate upright neutral lean or return (x, 0, z) torso-relative direction."""
         zero = (0., 0., 0.)
         m = self._lean(pose, pose_world, aspect)
         self.valid = m is not None
@@ -463,6 +491,7 @@ class StableLeanEstimator(TorsoLeanEstimator):
         super().__init__(calib_frames,skip_frames,vis_min,dead_x,full_x,dead_z,full_z,debounce)
 
     def reset(self):
+        """Reset lateral and depth calibration baselines and loss/quiet timers."""
         super().reset()
         self.z0=self.iz0=self.z_anchor=self.iz_anchor=None
         self.depth_samples=[]
@@ -472,6 +501,7 @@ class StableLeanEstimator(TorsoLeanEstimator):
 
     @staticmethod
     def image_depth(pose,aspect):
+        """Compute normalized shoulder-to-hip z slope from 2D pose landmarks."""
         a,b,c,d=(pose[i] for i in (11,12,23,24))
         if not all(math.isfinite(p.z) for p in (a,b,c,d)):return None
         vertical=(c.y+d.y-a.y-b.y)/2
@@ -480,6 +510,7 @@ class StableLeanEstimator(TorsoLeanEstimator):
 
     @staticmethod
     def relaxed(pose):
+        """Return True if both pose wrists are visible and lowered below mid-torso."""
         a,b,c,d=(pose[i] for i in (11,12,23,24))
         sh=(a.y+b.y)/2
         height=(c.y+d.y)/2-sh
@@ -487,6 +518,7 @@ class StableLeanEstimator(TorsoLeanEstimator):
                    and pose[i].y>=sh+.55*height for i in (15,16))
 
     def update(self,pose,pose_world=None,aspect=4/3,timestamp_ms=None):
+        """Update lateral/depth lean with dual-cue corroboration and bounded idle drift."""
         zero=(0.,0.,0.)
         m=self._lean(pose,pose_world,aspect)
         # Timestamp-less clients use a synthetic monotonically increasing clock.
@@ -594,6 +626,7 @@ class GuardedLeanEstimator(StableLeanEstimator):
         super().__init__(*args,**kwargs)
 
     def reset(self):
+        """Reset estimator state and disarm the locomotion interlock."""
         super().reset()
         self.locomotion_armed=False
         self.neutral_since=None
@@ -601,6 +634,7 @@ class GuardedLeanEstimator(StableLeanEstimator):
         self._intent_since=[None,None]
 
     def clear_motion(self):
+        """Clear active motion and pending onset-confirmation timers."""
         super().clear_motion()
         self._intent_sign=[0,0]
         self._intent_since=[None,None]
@@ -621,6 +655,7 @@ class GuardedLeanEstimator(StableLeanEstimator):
 
     @staticmethod
     def arms_gate(pose):
+        """Return a block reason if pose wrists are missing, out of frame, or raised; else None."""
         if not pose or len(pose)!=33:return "body_lost"
         for i in (11,12,23,24,15,16):
             p=pose[i]
@@ -634,6 +669,7 @@ class GuardedLeanEstimator(StableLeanEstimator):
         return None
 
     def _lock(self,reason,progress=0.):
+        """Disarm locomotion, clear motion, record guard telemetry, and return zero direction."""
         self.locomotion_armed=False
         self.clear_motion()
         self.last.update(locomotion_armed=False,motion_guard_reason=reason,
@@ -641,6 +677,7 @@ class GuardedLeanEstimator(StableLeanEstimator):
         return (0.,0.,0.)
 
     def update(self,pose,pose_world=None,aspect=4/3,timestamp_ms=None):
+        """Update lean direction behind the arm/gap interlock and neutral dwell re-arm."""
         prev=self.last_ts
         now=timestamp_ms if timestamp_ms is not None else (0 if prev is None else prev+33)
         proposed=super().update(pose,pose_world,aspect,now)
@@ -703,6 +740,7 @@ class ResponsiveLeanEstimator(GuardedLeanEstimator):
         self.dead_back=.16
 
     def reset(self):
+        """Reset calibration, per-axis arming, quiet depth buffer, and active axis state."""
         super().reset()
         self._axis_ready=[False,False]
         self._neutral_at=[None,None]
@@ -712,12 +750,14 @@ class ResponsiveLeanEstimator(GuardedLeanEstimator):
         self._active_sign=0
 
     def clear_motion(self):
+        """Clear active cardinal axis, direction sign, and underlying motion state."""
         super().clear_motion()
         self._active_axis=None
         self._active_sign=0
 
     @staticmethod
     def side_arms_gate(pose,aspect):
+        """Check wrist visibility and height in each side's own torso frame; return block reason or None."""
         if not pose or len(pose)!=33:return "body_lost"
         for sh,hip,el,wr in ((11,23,13,15),(12,24,14,16)):
             a,b,c,d=(pose[i] for i in (sh,hip,el,wr))
@@ -741,6 +781,7 @@ class ResponsiveLeanEstimator(GuardedLeanEstimator):
         return None
 
     def _blocked(self,reason):
+        """Disarm both axes, clear quiet depth history, and lock locomotion with `reason`."""
         self._quiet_depth=[]
         self.quiet_since=None
         self._axis_ready=[False,False]
@@ -748,6 +789,7 @@ class ResponsiveLeanEstimator(GuardedLeanEstimator):
         return self._lock(reason)
 
     def _announce(self,reason,depth_reason):
+        """Update `self.last` with current arming, guard, and depth-corroboration status."""
         self.locomotion_armed=any(self._axis_ready)
         self.last.update(locomotion_armed=self.locomotion_armed,
                          motion_guard_reason=reason,
@@ -756,6 +798,7 @@ class ResponsiveLeanEstimator(GuardedLeanEstimator):
                          depth_reason=depth_reason)
 
     def update(self,pose,pose_world=None,aspect=4/3,timestamp_ms=None):
+        """Compute cardinal torso-relative direction with independent per-axis neutral re-arm."""
         zero=(0.,0.,0.)
         prev=self.last_ts
         now=timestamp_ms if timestamp_ms is not None else (0 if prev is None else prev+33)
@@ -917,6 +960,7 @@ class GestureEngine:
         self.debug = {}
 
     def update(self, result, aspect=4 / 3):
+        """Process one `TrackingResult` and return kwargs for `control_event()`."""
         now = result.timestamp_ms
         pose = result.pose
         edges, ratios, reasons, evidence = {}, {}, {}, {}

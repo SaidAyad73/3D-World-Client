@@ -23,12 +23,14 @@ class JsonLinesSink:
         print("Recording JSONL:", os.path.abspath(path), flush=True)
 
     def send(self, message):
+        """Write `message` as one JSON line, flushing at most once per second."""
         self._f.write(json.dumps(message) + "\n")
         now=time.monotonic()
         if now-self._last_flush>=1:
             self._f.flush();self._last_flush=now
 
     def close(self):
+        """Close the underlying output file."""
         self._f.close()
 
 
@@ -83,6 +85,7 @@ class WebSocketSink:
         print(f"WebSocket server running: ws://{host}:{port}")
 
     def send(self, message):
+        """Serialize `message` and schedule a non-blocking broadcast to all clients."""
         text = json.dumps(message)
         try:
             self._loop.call_soon_threadsafe(self._broadcast, self._clients, text)
@@ -90,6 +93,7 @@ class WebSocketSink:
             pass
 
     def close(self):
+        """Request shutdown of the background WebSocket server."""
         if self._server is not None:
             try:
                 self._loop.call_soon_threadsafe(self._server.close)
@@ -104,10 +108,12 @@ class MultiSink:
         self._sinks = list(sinks)
 
     def send(self, message):
+        """Forward `message` to every configured sink."""
         for s in self._sinks:
             s.send(message)
 
     def close(self):
+        """Close every configured sink."""
         for s in self._sinks:
             s.close()
 

@@ -1,3 +1,7 @@
+/**
+ * Application entry point wiring the playable 3D viewport, reconstruction review canvas,
+ * physics editor panel, and live human tracking monitor overlay.
+ */
 import { play } from "./world";
 import type { TrackingController, TrackingMonitorSnapshot } from "./avatar";
 import { pack, unpack, validate, type Bundle } from "./storage";
@@ -74,6 +78,7 @@ const objectMaterials = new Map<string, string>();
 
 const status = (text: string) => (el("progress").textContent = text);
 
+/** Updates the tracking monitor overlay, calibration guide, and SVG pose/hand skeleton. */
 function renderMonitor(m: TrackingMonitorSnapshot) {
   const box = el("trackMonitor");
   const label = el("trackMonitorLabel");
@@ -157,6 +162,7 @@ window.setInterval(() => {
   if (m.connected) el("trackStatus").textContent = m.label;
 }, 100);
 
+/** Reads backend connection settings from Vite env vars and constructs a `Service` instance. */
 function ensureService(): Service {
   const url = String(import.meta.env.VITE_SERVER_URL ?? "").trim();
   const token = String(import.meta.env.VITE_SESSION_TOKEN ?? "").trim();
@@ -210,6 +216,7 @@ function stopBuildTracker() {
   el("buildTracker").hidden = true;
 }
 
+/** Runs an async UI action with mutual exclusion, panel locking, and error reporting. */
 async function run(fn: () => Promise<void>) {
   if (busy) return;
   busy = true;
@@ -246,6 +253,7 @@ function setMode(mode: "play" | "review" | "physics") {
   el("home").hidden = mode !== "play";
 }
 
+/** Validates and mounts a scene bundle in the playable viewport, replacing any active session. */
 async function show(next: Bundle, title: string, keepSidebar = false) {
   validate(next);
   cleanup?.();
@@ -327,6 +335,7 @@ input("media").onchange = () => {
   el("choice").textContent = count ? `${count} file${count === 1 ? "" : "s"} selected` : "Choose photos or a video";
 };
 
+/** Fetches and caches a server-side PNG artifact as an `ImageBitmap`. */
 async function getBitmap(ref: string): Promise<ImageBitmap> {
   const cached = bitmapCache.get(ref);
   if (cached) return cached;
@@ -336,6 +345,7 @@ async function getBitmap(ref: string): Promise<ImageBitmap> {
   return bmp;
 }
 
+/** Renders and caches a binary mask artifact tinted with the given RGBA overlay color. */
 async function getTintedMask(maskRef: string, r: number, g: number, b: number, alpha: number): Promise<HTMLCanvasElement> {
   const key = `${maskRef}:${r},${g},${b},${alpha}`;
   const hit = tintCache.get(key);
@@ -579,6 +589,7 @@ el("build").onclick = () =>
     status(`Ready for review: ${candidates.length} candidate object${candidates.length === 1 ? "" : "s"} detected.`);
   });
 
+/** Converts a pointer event in viewport coordinates to integer image pixel coordinates. */
 function position(event: PointerEvent): [number, number] {
   const r = canvas.getBoundingClientRect();
   const scale = Math.min(r.width / canvas.width, r.height / canvas.height);

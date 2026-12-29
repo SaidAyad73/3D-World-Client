@@ -1,3 +1,6 @@
+/**
+ * Runtime wrapper around a skinned humanoid GLB combining clip animations with live arm/hand retargeting.
+ */
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {ArmRetargeter} from './retargeting.js';
@@ -5,11 +8,14 @@ import {validateFrame} from './tracking.js';
 import {resolveRig} from './rigProfile.js';
 import {HandRetargeter} from './handRetargeting.js';
 
+/** Animation clip names that must exist in the loaded avatar GLB. */
 export const REQUIRED_CLIPS=['Idle','Walk','GrabLeft','GrabRight','InteractLeft','InteractRight'];
+/** Loads an avatar GLB from `url` and initializes an `AvatarRuntime`. */
 export async function loadAvatar(url='/assets/avatar.glb'){
   const gltf=await new GLTFLoader().loadAsync(url);
   return new AvatarRuntime(gltf.scene,gltf.animations);
 }
+/** Manages animation mixer playback, live control overlays, and guarded pose/hand retargeting. */
 export class AvatarRuntime {
   constructor(root,clips,{clock=()=>performance.now(),adaptive=true}={}){
     this.clock=clock;
