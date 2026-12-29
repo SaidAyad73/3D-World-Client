@@ -7,8 +7,15 @@ const clamp=THREE.MathUtils.clamp;
 /** Maximum allowed shoulder and elbow cone angles in degrees. */
 export const LIMITS=Object.freeze({shoulder:150,elbow:150});
 const rad=THREE.MathUtils.degToRad;
-/** Project a unit direction onto a circular cone; preserves the nearest
- * direction on the cone, including a stable antiparallel fallback. */
+/**
+ * Projects a unit direction onto a circular cone around `axis`, preserving the nearest direction
+ * on the cone surface and falling back deterministically when antiparallel.
+ * @param direction Desired direction vector.
+ * @param axis Cone central axis vector.
+ * @param degrees Half-angle of the allowed cone in degrees.
+ * @param preferred Optional tangent preference used when `direction` is antiparallel to `axis`.
+ * @returns Normalized direction clamped to the cone.
+ */
 export function limitCone(direction,axis,degrees,preferred=V(0,0,1)){
   const d=direction.clone().normalize(),a=axis.clone().normalize(),cos=Math.cos(rad(degrees));
   const dot=clamp(d.dot(a),-1,1);
@@ -19,7 +26,16 @@ export function limitCone(direction,axis,degrees,preferred=V(0,0,1)){
   if(tangent.lengthSq()<1e-10)tangent.set(1,0,0).addScaledVector(a,-a.x);
   return a.multiplyScalar(cos).addScaledVector(tangent.normalize(),Math.sin(rad(degrees))).normalize();
 }
-/** Tests whether segment `[a, b]` (starting at fraction `skip`) intersects an ellipsoid inflated by `radius`. */
+/**
+ * Tests analytically whether segment `[a, b]` (skipping the proximal `skip` fraction) intersects
+ * an oriented ellipsoid inflated by `radius`.
+ * @param a Segment start point in root-local coordinates.
+ * @param b Segment end point in root-local coordinates.
+ * @param box Oriented ellipsoid descriptor `{ center, x, y, z, rx, ry, rz }`.
+ * @param radius Capsule radius added to each ellipsoid semi-axis.
+ * @param skip Fraction of the segment near `a` excluded from testing (`0`–`1`).
+ * @returns `true` if the tested segment penetrates the inflated ellipsoid.
+ */
 export function segmentHitsEllipsoid(a,b,box,radius=0,skip=0){
   const q=p=>{const d=p.clone().sub(box.center);return V(d.dot(box.x)/(box.rx+radius),d.dot(box.y)/(box.ry+radius),d.dot(box.z)/(box.rz+radius));};
   const u=q(a.clone().lerp(b,skip)),v=q(b),d=v.sub(u);
@@ -28,11 +44,26 @@ export function segmentHitsEllipsoid(a,b,box,radius=0,skip=0){
 }
 /** Tracks torso/head proxy ellipsoids and enforces angular limits and non-penetration on arm bones. */
 export class ArmSafety{
+  /**
+   * Creates an arm safety guard bound to an avatar root and resolved bone map.
+   * @param root Avatar root `THREE.Object3D` defining the local coordinate frame.
+   * @param bones Canonical bone map containing shoulder, hip, head, and arm bones.
+   */
   constructor(root,bones){
     this.root=root;this.bones=bones;this.torso=null;
     this.stats={joint:0,collision:0,blocked:0,unresolved:0};
   }
+  /**
+   * Returns a bone's world position transformed into `root`-local coordinates.
+   * @param b Bone whose position is queried.
+   * @returns Position vector in root-local space.
+   */
   point(b){return this.root.worldToLocal(b.getWorldPosition(V()));}
+  /**
+   * Recomputes the chest, abdomen, pelvis, and optional head ellipsoid proxies for the current pose.
+   * @param reset When `true`, resets per-frame constraint counters.
+   * @returns Computed torso basis and proxy volume array.
+   */
   begin(reset=true){
     if(reset)this.stats={joint:0,collision:0,blocked:0,unresolved:0};
     const l=this.point(this.bones.get('LeftUpperArm')),r=this.point(this.bones.get('RightUpperArm'));
@@ -55,7 +86,19 @@ export class ArmSafety{
     });
     return this.torso;
   }
+  /**
+   * Returns the capsule radius used for upper arm (`0`) or forearm (`1`) collision tests.
+   * @param index Segment index (`0` upper arm, `1` forearm).
+   * @returns Capsule radius scaled by shoulder width.
+   */
   radii(index){return this.torso.width*(index===0?.105:.085);}
+  /**
+   * Checks whether an arm segment (and conservative palm extension for forearms) hits any torso/head proxy.
+   * @param start Segment start point in root-local space.
+   * @param end Segment end point in root-local space.
+   * @param index Segment index (`0` upper arm, `1` forearm).
+   * @returns `true` if a collision is detected.
+   */
   hits(start,end,index){
     const radius=this.radii(index);
     const hits=(a,b,r,skip)=>this.torso.volumes.some(v=>segmentHitsEllipsoid(a,b,v,r,skip));
@@ -69,6 +112,11 @@ export class ArmSafety{
     }
     return false;
   }
+  /**
+   * Applies joint-cone limits and searches candidate safe directions when the desired segment collides.
+   * @param params Segment parameters `{ side, index, start, length, desired, upper, fallback }`.
+   * @returns Object `{ direction, changed, safe }` describing the chosen root-local direction.
+   */
   choose({side,index,start,length,desired,upper,fallback}){
     const T=this.torso,out=T.x.clone().multiplyScalar(side==='Left'?1:-1);
     const axis=index===0?out:upper;
@@ -107,6 +155,10 @@ export class ArmSafety{
     this.stats.blocked++;
     return {direction:target,changed:joint,safe:false};
   }
+  /**
+   * Audits the current left and right arm poses against the torso/head proxy volumes.
+   * @returns Array of colliding segment descriptions (empty when clear).
+   */
   inspect(){
     this.begin(false);const collisions=[];
     for(const side of ['Left','Right']){

@@ -3,31 +3,66 @@ import math
 
 
 class OneEuroFilter:
-    """Smooths one number over time.
-    min_cutoff: lower = smoother when still (less jitter).
-    beta:       higher = less lag when moving fast.
+    """Adaptive low-pass filter that smooths a scalar signal over time.
+
+    Uses a lower cutoff frequency when the signal is slow or still to reduce
+    jitter, and raises the cutoff proportionally to speed to reduce lag.
+
+    Attributes:
+        min_cutoff (float): Minimum cutoff frequency in Hz when stationary.
+        beta (float): Speed coefficient controlling responsiveness to fast motion.
+        d_cutoff (float): Cutoff frequency in Hz for the derivative filter.
     """
 
     def __init__(self, min_cutoff=1.0, beta=5.0, d_cutoff=1.0):
+        """Initialize filter parameters and reset internal state.
+
+        Args:
+            min_cutoff: Minimum cutoff frequency in Hz (lower = smoother when
+                still). Defaults to 1.0.
+            beta: Speed coefficient (higher = less lag during fast movement).
+                Defaults to 5.0.
+            d_cutoff: Derivative smoothing cutoff frequency in Hz. Defaults to 1.0.
+        """
         self.min_cutoff = min_cutoff
         self.beta = beta
         self.d_cutoff = d_cutoff
         self.reset()
 
     def reset(self):
-        """Clear stored filter state and timestamp."""
+        """Clear the stored filtered value, derivative estimate, and timestamp."""
         self._x = None
         self._dx = 0.0
         self._t = None
 
     @staticmethod
     def _alpha(cutoff, dt):
-        """Compute the exponential smoothing factor for cutoff frequency and step size."""
+        """Compute the exponential smoothing factor for a cutoff and time step.
+
+        Args:
+            cutoff: Filter cutoff frequency in Hz.
+            dt: Elapsed time since the previous sample in seconds.
+
+        Returns:
+            float: Smoothing factor in ``(0.0, 1.0)``.
+        """
         tau = 1.0 / (2.0 * math.pi * cutoff)
         return 1.0 / (1.0 + tau / dt)
 
     def __call__(self, x, t):
-        """x: new value, t: time in seconds (must increase)."""
+        """Filter a new scalar sample at timestamp ``t``.
+
+        On the first call, initializes the filter state and returns ``x``
+        unchanged. If ``t`` does not advance (``dt <= 0``), returns the
+        previous filtered value without updating state.
+
+        Args:
+            x: New scalar measurement.
+            t: Monotonically increasing timestamp in seconds.
+
+        Returns:
+            float: Smoothed value.
+        """
         if self._t is None:
             self._x, self._dx, self._t = x, 0.0, t
             return x
@@ -43,20 +78,40 @@ class OneEuroFilter:
 
 
 class LandmarkSmoother:
-    """Smooths a list of (x, y, z) points, one filter per coordinate."""
+    """Smooths a fixed-length sequence of 3D landmark points.
+
+    Maintains three independent ``OneEuroFilter`` instances (for ``x``, ``y``,
+    and ``z``) per landmark index.
+    """
 
     def __init__(self, n_points, **filter_kwargs):
+        """Create per-coordinate filters for ``n_points`` landmarks.
+
+        Args:
+            n_points: Number of 3D landmarks to smooth per frame.
+            **filter_kwargs: Keyword arguments forwarded to each
+                ``OneEuroFilter`` instance (e.g., ``min_cutoff``, ``beta``,
+                ``d_cutoff``).
+        """
         self._filters = [[OneEuroFilter(**filter_kwargs) for _ in range(3)]
                          for _ in range(n_points)]
 
     def reset(self):
-        """Reset all per-point coordinate filters."""
+        """Reset all coordinate filters across every landmark."""
         for fs in self._filters:
             for f in fs:
                 f.reset()
 
     def __call__(self, points, t):
-        """Filter each (x, y, z) point at timestamp `t` (seconds)."""
+        """Smooth a sequence of ``(x, y, z)`` landmark tuples at timestamp ``t``.
+
+        Args:
+            points: Iterable of ``(x, y, z)`` landmark coordinate tuples.
+            t: Monotonically increasing timestamp in seconds.
+
+        Returns:
+            list[tuple[float, float, float]]: Smoothed ``(x, y, z)`` tuples.
+        """
         return [tuple(f(v, t) for f, v in zip(fs, p))
                 for fs, p in zip(self._filters, points)]
 

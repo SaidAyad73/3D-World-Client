@@ -9,7 +9,11 @@ import {segmentHitsEllipsoid} from './armSafety.js';
 const V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z);
 const rad=THREE.MathUtils.degToRad;
 const unit=v=>v.lengthSq()>1e-12?v.normalize():null;
-/** Builds a proper right-handed palm basis quaternion from 21 hand landmarks (`+X` index, `+Y` middle knuckle). */
+/**
+ * Builds a proper right-handed palm basis quaternion from 21 hand landmarks (`+X` index, `+Y` middle knuckle).
+ * @param points Array of 21 `THREE.Vector3` hand landmark positions.
+ * @returns Normalized basis quaternion, or `null` when landmarks are missing or degenerate.
+ */
 export function palmBasis(points){
   if(!points||points.length!==21)return null;
   const y=unit(points[9].clone().sub(points[0]));
@@ -22,7 +26,12 @@ export function palmBasis(points){
   if(!z)return null;
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x,y,z)).normalize();
 }
-/** Extracts validated hand landmark points and palm basis, preferring metric world coordinates over image space. */
+/**
+ * Extracts validated hand landmark points and palm basis, preferring metric world coordinates over image space.
+ * @param frame Adapted tracking frame containing `hands`, optional `handsWorld`, `handScores`, and `image`.
+ * @param side Hand side label (`"Left"` or `"Right"`).
+ * @returns Object `{ points, basis, mode }` where `mode` is `"world"` or `"image"`, or `null` when unavailable/low-score.
+ */
 export function handPoints(frame,side){
   const label=side.toLowerCase();
   const w=frame?.handsWorld?.[label],p=frame?.hands?.[label];
@@ -42,17 +51,39 @@ export function handPoints(frame,side){
   };
   return (finite(w)?decode(w,true):null)||decode(p,false);
 }
-/** Computes an exponential smoothing factor that speeds up for larger angular errors. */
+/**
+ * Computes an exponential smoothing factor that speeds up for larger angular errors.
+ * @param dt Elapsed time step in seconds.
+ * @param angle Angular error in radians.
+ * @param base Baseline convergence rate for small errors.
+ * @param peak Maximum convergence rate for large deliberate motions.
+ * @param scale Error angle in radians at which rate reaches `peak`.
+ * @returns Blend factor in `[0, 1]`.
+ */
 export function adaptiveAlpha(dt,angle,base=13,peak=34,scale=.45){
   const rate=base+(peak-base)*Math.min(1,Math.max(0,angle/scale));
   return 1-Math.exp(-Math.max(0,dt)*rate);
 }
+/**
+ * Clamps a target quaternion to stay within `max` radians of `rest`.
+ * @param rest Reference rest-pose quaternion.
+ * @param target Desired target quaternion.
+ * @param max Maximum allowed angular deviation in radians.
+ * @returns Clamped quaternion (or `target` unchanged if already within bounds).
+ */
 function clampRotation(rest,target,max){
   const angle=rest.angleTo(target);
   return angle>max?rest.clone().slerp(target,max/angle):target;
 }
 /** Retargets left/right wrists and finger chains with outlier rejection, hold caching, and torso palm guarding. */
 export class HandRetargeter{
+  /**
+   * Indexes wrist and finger bone chains and extracts closed-hand targets from `GrabLeft`/`GrabRight` clips.
+   * @param root Avatar root `THREE.Object3D`.
+   * @param bones Canonical bone map produced by `resolveRig`.
+   * @param clips Animation clip map containing grab clips.
+   * @param safety Optional `ArmSafety` instance used to guard palms against torso penetration.
+   */
   constructor(root,bones,clips,safety=null){
     this.root=root;this.safety=safety;this.entries=[];this.wrists=[];
     root.updateWorldMatrix(true,true);
@@ -88,10 +119,17 @@ export class HandRetargeter{
     this.handHoldSeconds=.18;this.adaptive=true;
     this.resetInput();
   }
+  /** Clears cached hand observations, timestamps, and pending orientation outlier checks. */
   resetInput(){
     this.handCache=new Map();this.lastFrame=null;this.rawHands=new Map();this.inputKey=null;
     this.lastGood=new Map();this.pendingBasis=new Map();
   }
+  /**
+   * Filters incoming hand observations with outlier rejection and bounded hold caching during brief occlusions.
+   * @param frame Current adapted tracking frame, or `null`.
+   * @param dt Elapsed time step in seconds.
+   * @returns Map from `"Left"`/`"Right"` to usable hand data tagged with `held` boolean.
+   */
   inputs(frame,dt){
     if(!frame){this.resetInput();return new Map();}
     const key=[frame.source,frame.image.mirrored,frame.image.swapPoseSides,frame.image.width,frame.image.height].join(':');
@@ -133,6 +171,14 @@ export class HandRetargeter{
     }
     return effective;
   }
+  /**
+   * Smoothly blends a bone entry toward `target` (or back toward the animation pose when `null`).
+   * @param e Internal wrist or finger bone entry.
+   * @param target Target local quaternion, or `null` to relax to animation pose.
+   * @param alpha Fallback exponential blend factor.
+   * @param dt Elapsed time step in seconds.
+   * @param held When `true`, disables adaptive speed-up to keep cached holds steady.
+   */
   blend(e,target,alpha,dt,held=false){
     if(target){
       if(!e.active)e.q.copy(e.bone.quaternion);
@@ -151,6 +197,10 @@ export class HandRetargeter{
     }
     e.bone.updateWorldMatrix(true,true);
   }
+  /**
+   * Rotates a retargeted wrist back toward the forearm direction if the palm proxy intersects torso volumes.
+   * @param e Wrist entry containing bone, basis, forearm reference, and cached quaternion.
+   */
   guardPalm(e){
     const safety=this.safety,T=safety?.torso;
     if(!T||!e.active)return;
@@ -174,6 +224,13 @@ export class HandRetargeter{
     }
     e.q.copy(e.bone.quaternion);
   }
+  /**
+   * Updates wrist and finger bone transforms from the latest hand tracking frame and active hold states.
+   * @param frame Adapted v1 tracking frame, or `null` when stale/missing.
+   * @param dt Elapsed time step in seconds.
+   * @param heldSide Active held side string, `Set` of held sides, or `null`.
+   * @param fingerModes Optional map of side name to live grip mode (`"pinch"` or `"fist"`).
+   */
   update(frame,dt,heldSide,fingerModes=null){
     const alpha=1-Math.exp(-Math.max(0,dt)*18);
     this.activeCount=0;this.wristCount=0;this.worldCount=0;this.constraints=0;

@@ -13,7 +13,11 @@ type Prop = Scene['objects'][number]
 type Item = { prop: Prop; mesh: T.Object3D; body: R.RigidBody; radius: number }
 const vector = (v: R.Vector) => new T.Vector3(v.x, v.y, v.z)
 
-/** Flattens all mesh geometry under `root` into root-local vertex and triangle index buffers. */
+/**
+ * Flattens all mesh geometry under `root` into root-local vertex and triangle index buffers.
+ * @param root Three.js object subtree whose child meshes will be extracted.
+ * @returns Object containing flat `Float32Array` vertex positions and `Uint32Array` triangle indices.
+ */
 function extractMeshGeometry(root: T.Object3D): {
   vertices: Float32Array;
   indices: Uint32Array;
@@ -56,7 +60,12 @@ function extractMeshGeometry(root: T.Object3D): {
   };
 }
 
-/** Subsamples a flat XYZ vertex buffer by uniform stride when it exceeds `maxPoints`. */
+/**
+ * Subsamples a flat XYZ vertex buffer by uniform stride when it exceeds `maxPoints`.
+ * @param vertices Flat XYZ vertex buffer (`length` divisible by `3`).
+ * @param maxPoints Maximum number of vertices to retain.
+ * @returns Original buffer if already within `maxPoints`, otherwise a uniformly strided copy.
+ */
 function sampleVertices(vertices: Float32Array, maxPoints: number): Float32Array {
   const count = vertices.length / 3;
   if (count <= maxPoints) return vertices;
@@ -72,6 +81,11 @@ function sampleVertices(vertices: Float32Array, maxPoints: number): Float32Array
 /**
  * Builds a Rapier collider descriptor for a scene prop: trimesh for static GLBs,
  * convex hull for dynamic GLBs, or cuboid fallback when geometry is missing or degenerate.
+ * @param prop Scene object definition providing fallback bounding dimensions and asset metadata.
+ * @param mesh Loaded Three.js mesh hierarchy corresponding to `prop`.
+ * @param moving When `true`, builds a convex hull suitable for dynamic rigid bodies.
+ * @param warnings Mutable set receiving `<id>.collider_fallback` when falling back to a cuboid.
+ * @returns Configured Rapier `ColliderDesc` ready to attach to a rigid body.
  */
 function buildCollider(
   prop: Prop,
@@ -103,7 +117,10 @@ function buildCollider(
   return hull;
 }
 
-/** Disposes geometries, shadow maps, textures, ImageBitmaps, and materials inside a Three.js scene. */
+/**
+ * Disposes geometries, shadow maps, textures, `ImageBitmap` instances, and materials inside a Three.js scene.
+ * @param scene Scene whose GPU and bitmap resources should be released.
+ */
 function releaseScene(scene: T.Scene) {
   const materials = new Set<T.Material>()
   scene.traverse(node => {
@@ -127,6 +144,14 @@ function releaseScene(scene: T.Scene) {
 /**
  * Initializes the Rapier physics world, Three.js renderer, scene props, and avatar controller,
  * starts the animation loop, and returns a `cleanup` callback plus the `tracking` controller.
+ * @param canvas Target `<canvas>` element for WebGL rendering and pointer lock interaction.
+ * @param scene Validated v2 scene manifest describing objects, spawn point, and units.
+ * @param files Map of GLB asset filenames to binary buffers referenced by `scene.objects`.
+ * @param status Callback invoked when the interactive HUD hint text changes.
+ * @param warnings Mutable set populated with unsupported physics fields or collider fallback notices.
+ * @param onTrackingStatus Optional callback notified of live tracking connection and calibration state.
+ * @returns Object with a `cleanup` teardown function and the avatar's `TrackingController`.
+ * @throws {Error} When a referenced GLB asset is missing, loads external resources, or fails to parse.
  */
 export async function play(canvas: HTMLCanvasElement, scene: Scene,
                            files: Record<string, Uint8Array>, status: (text: string) => void, warnings: Set<string>,

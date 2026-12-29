@@ -8,38 +8,63 @@ import { LiveSocket } from './avatar_rig/liveSocket.js'
 
 /** Normalized locomotion and grab input derived from live body tracking. */
 export interface TrackingInput {
+  /** Lateral lean/movement command in `[-1, 1]` (`+1` is right). */
   moveX: number
+  /** Forward/backward lean/movement command in `[-1, 1]` (`-1` is forward, `+1` is back). */
   moveZ: number
+  /** Whether the active control event signals a grab gesture. */
   grabbing: boolean
+  /** Whether fresh pose or control data is currently driving the input. */
   active: boolean
+  /** Whether the neutral torso lean baseline has been calibrated. */
   calibrated: boolean
 }
 
 /** Snapshot of connection, calibration, and landmark state for the tracking overlay monitor. */
 export interface TrackingMonitorSnapshot {
+  /** Whether the tracking WebSocket is currently connected. */
   connected: boolean
+  /** Whether a fresh pose frame reports a detected body. */
   inFrame: boolean
+  /** Whether frontal left/right orientation is confirmed without mismatch. */
   orientationConfirmed: boolean
+  /** Whether a left/right orientation contradiction was detected after calibration. */
   mismatch: boolean
+  /** Number of baseline samples collected toward `calibrationTarget`. */
   calibrationSamples: number
+  /** Required number of neutral baseline samples before movement is calibrated. */
   calibrationTarget: number
+  /** Whether the neutral torso lean baseline is complete. */
   calibrated: boolean
+  /** Whether a full 21-point left hand skeleton is present in the latest frame. */
   leftHand: boolean
+  /** Whether a full 21-point right hand skeleton is present in the latest frame. */
   rightHand: boolean
+  /** Short status label suitable for display in the HUD and monitor header. */
   label: string
+  /** Semantic status severity used for styling the monitor label. */
   level: 'idle' | 'warn' | 'ok'
+  /** Source frame width in pixels for SVG overlay viewBox scaling. */
   width: number
+  /** Source frame height in pixels for SVG overlay viewBox scaling. */
   height: number
+  /** Latest 17-point COCO pose keypoints when in frame, or `null`. */
   keypoints: number[][] | null
+  /** Latest 21-point left/right hand landmark arrays, or `null`. */
   hands: { left: { x: number; y: number; z: number }[]; right: { x: number; y: number; z: number }[] } | null
 }
 
 /** Imperative controls exposed to the UI for managing the live tracking WebSocket and calibration. */
 export interface TrackingController {
+  /** Opens a WebSocket connection to the given tracking server URL. */
   connect: (url: string) => void
+  /** Closes the active tracking WebSocket connection. */
   disconnect: () => void
+  /** Clears the torso baseline and restarts frontal orientation calibration. */
   recalibrate: () => void
+  /** Returns `true` when the tracking WebSocket is connected. */
   isConnected: () => boolean
+  /** Builds a snapshot of current tracking and calibration state for UI rendering. */
   getMonitor: () => TrackingMonitorSnapshot
 }
 
@@ -63,18 +88,35 @@ const IMAGE_DEADZONE = 0.025
 const IMAGE_FULL_LEAN = 0.1
 const POSE_FRESH_MS = 750
 
+/**
+ * Clamps a numeric value to the inclusive range `[lo, hi]`.
+ * @param v Value to clamp.
+ * @param lo Lower bound.
+ * @param hi Upper bound.
+ * @returns Clamped value within `[lo, hi]`.
+ */
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v))
 }
 
-/** Maps an axis offset to `[-1, 1]` using a deadzone and full-deflection threshold. */
+/**
+ * Maps an axis offset to `[-1, 1]` using a deadzone and full-deflection threshold.
+ * @param value Raw offset relative to the calibrated neutral baseline.
+ * @param deadzone Magnitude below which the output is `0`.
+ * @param full Magnitude at which the output saturates at `+/-1`.
+ * @returns Shaped control value in `[-1, 1]`.
+ */
 function shapeAxis(value: number, deadzone: number, full: number): number {
   const mag = Math.abs(value)
   if (mag <= deadzone) return 0
   return Math.sign(value) * clamp((mag - deadzone) / (full - deadzone), 0, 1)
 }
 
-/** Computes shoulder-minus-hip lean offset in metric world space when visible, or image-space X fallback. */
+/**
+ * Computes shoulder-minus-hip lean offset in metric world space when visible, or image-space X fallback.
+ * @param frame Latest adapted landmark frame, or `null` when unavailable.
+ * @returns Offset `{ x, z, world }` indicating the coordinate space used, or `null` if shoulders/hips are occluded.
+ */
 function torsoOffset(frame: LandmarkFrame | null): { x: number; z: number; world: boolean } | null {
   if (!frame || !frame.bodyDetected) return null
 
@@ -110,6 +152,9 @@ function torsoOffset(frame: LandmarkFrame | null): { x: number; z: number; world
 /**
  * Loads the Mixamo avatar rig, binds a live tracking session and WebSocket client,
  * and returns the scene root, animation updater, tracking input reader, and monitor controls.
+ * @param assetUrl URL of the humanoid GLB asset (defaults to `${BASE_URL}assets/mixamo.glb`).
+ * @param onTrackingStatus Optional callback notified whenever connection or calibration status changes.
+ * @returns Handle exposing `root`, `runtime`, `tracking`, `getTrackingInput`, `update`, `throwObject`, and `dispose`.
  */
 export async function createAvatar(
   assetUrl = `${import.meta.env.BASE_URL}assets/mixamo.glb`,

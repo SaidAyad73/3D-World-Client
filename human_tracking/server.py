@@ -30,7 +30,23 @@ from output import MultiSink
 
 
 class TrackingConfig(BaseModel):
-    """Request payload configuring camera capture, tracker, and WebSocket stream."""
+    """Request payload configuring camera capture, tracker, and WebSocket stream.
+
+    Attributes:
+        camera: OpenCV camera device index (>= 0).
+        width: Requested frame width in pixels (> 0).
+        height: Requested frame height in pixels (> 0).
+        ws_host: Host/interface for the tracking WebSocket server.
+        ws_port: TCP port for the tracking WebSocket server (1..65535).
+        landmarks_every: Emit a landmarks message every N frames (0 disables).
+        min_conf: Minimum MediaPipe confidence threshold in ``[0.0, 1.0]``.
+        mode: Tracker mode (``"fast"`` or ``"safe"``).
+        move_mode: Locomotion estimator variant.
+        gesture_mode: Grab detector variant.
+        hand_roi: Enable experimental pose-guided ROI hand rescue.
+        adaptive_hand_roi: Enable adaptive scheduling for ROI hand rescue.
+        legacy_contract: Omit optional v3.2 telemetry and world-hand fields.
+    """
 
     camera: int = Field(default=0, ge=0)
     width: int = Field(default=640, gt=0)
@@ -48,7 +64,13 @@ class TrackingConfig(BaseModel):
 
 
 class TrackingStatus(BaseModel):
-    """Current running state, WebSocket URL, and last error for the worker."""
+    """Status snapshot for the background tracking worker.
+
+    Attributes:
+        running: Whether the tracking thread is currently alive.
+        ws_url: Active WebSocket URL while running, otherwise ``None``.
+        error: Last worker startup or runtime error message, if any.
+    """
 
     running: bool
     ws_url: Optional[str] = None
@@ -56,14 +78,23 @@ class TrackingStatus(BaseModel):
 
 
 class CameraInfo(BaseModel):
-    """Metadata describing an accessible camera device."""
+    """Metadata describing an accessible camera device.
+
+    Attributes:
+        index: OpenCV camera index.
+        name: Display name for the camera device.
+    """
 
     index: int
     name: str
 
 
 class CamerasResponse(BaseModel):
-    """Response listing available camera devices."""
+    """Response payload listing available camera devices.
+
+    Attributes:
+        cameras: Detected accessible cameras.
+    """
 
     cameras: list[CameraInfo]
 
@@ -72,6 +103,7 @@ class TrackingWorker:
     """Manages a background camera-tracking thread and its latest JPEG preview frame."""
 
     def __init__(self) -> None:
+        """Initialize synchronization primitives and empty worker state."""
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -82,7 +114,13 @@ class TrackingWorker:
         self._frame_cond = threading.Condition()
 
     def status(self) -> TrackingStatus:
-        """Return whether the worker thread is alive, clearing `ws_url` if stopped."""
+        """Return current worker running state, WebSocket URL, and last error.
+
+        Clears ``ws_url`` if the worker thread is no longer alive.
+
+        Returns:
+            TrackingStatus: Snapshot of the worker's state.
+        """
         with self._lock:
             alive = self._thread is not None and self._thread.is_alive()
             if not alive:
@@ -90,14 +128,37 @@ class TrackingWorker:
             return TrackingStatus(running=alive, ws_url=self._ws_url, error=self._error)
 
     def get_frame(self, last_seq: int, timeout: float = 1.0) -> tuple[int, Optional[bytes]]:
-        """Wait up to `timeout` seconds for a frame newer than `last_seq` and return `(seq, jpeg)`."""
+        """Wait for a preview frame newer than ``last_seq``.
+
+        Args:
+            last_seq: Last frame sequence number already consumed by the caller.
+            timeout: Maximum seconds to wait for a new frame. Defaults to 1.0.
+
+        Returns:
+            tuple[int, bytes | None]: Updated sequence number and JPEG-encoded
+            frame bytes (or ``None`` if no frame has been captured yet).
+        """
         with self._frame_cond:
             if self._frame_seq == last_seq:
                 self._frame_cond.wait(timeout=timeout)
             return self._frame_seq, self._latest_jpeg
 
     def start(self, config: TrackingConfig) -> TrackingStatus:
-        """Start the background tracking pipeline using `config`, or return status if running."""
+        """Start the background tracking pipeline with the given configuration.
+
+        If a worker thread is already alive, returns its current status without
+        starting a second instance. Waits up to 15 seconds for initialization.
+
+        Args:
+            config: Camera, tracker, estimator, and WebSocket configuration.
+
+        Returns:
+            TrackingStatus: Running status including the active ``ws_url``.
+
+        Raises:
+            HTTPException: With status 400 if ROI options are requested outside
+                ``mode='fast'``, or status 500 if worker startup fails.
+        """
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
                 return TrackingStatus(running=True, ws_url=self._ws_url, error=None)
@@ -229,7 +290,11 @@ class TrackingWorker:
         return current
 
     def stop(self) -> TrackingStatus:
-        """Signal the tracking thread to stop, wait for exit, and return stopped status."""
+        """Signal the tracking thread to stop, wait for exit, and clear cached frame.
+
+        Returns:
+            TrackingStatus: Stopped status preserving any recorded error.
+        """
         with self._lock:
             thread = self._thread
             self._stop.set()
@@ -243,7 +308,14 @@ class TrackingWorker:
 
 
 def list_cameras(max_index: int = 5) -> list[CameraInfo]:
-    """Probe camera indices `0..max_index - 1` and return those that can be opened."""
+    """Probe camera indices ``0`` through ``max_index - 1`` via OpenCV.
+
+    Args:
+        max_index: Exclusive upper bound on camera indices to probe. Defaults to 5.
+
+    Returns:
+        list[CameraInfo]: Metadata entries for every camera index that opened.
+    """
     import cv2
 
     found: list[CameraInfo] = []
@@ -258,7 +330,14 @@ def list_cameras(max_index: int = 5) -> list[CameraInfo]:
 
 
 def create_app() -> FastAPI:
-    """Create and configure the FastAPI control application for human tracking."""
+    """Create and configure the FastAPI control server for human tracking.
+
+    Configures CORS origins from ``TRACKING_CORS_ORIGINS`` (comma-separated,
+    defaulting to ``*``) and registers ``/tracking/*`` REST and MJPEG endpoints.
+
+    Returns:
+        FastAPI: Configured FastAPI application instance.
+    """
     app = FastAPI(title="Human Tracking Control API", version="1.0.0")
     raw_origins = os.environ.get("TRACKING_CORS_ORIGINS", "")
     origins = [o.strip() for o in raw_origins.split(",") if o.strip()]
@@ -320,7 +399,11 @@ app = create_app()
 
 
 def main() -> None:
-    """Parse CLI host/port arguments and run the FastAPI server with uvicorn."""
+    """Parse CLI host/port flags and run the control API under uvicorn.
+
+    Defaults are read from ``TRACKING_HOST`` (``127.0.0.1``) and
+    ``TRACKING_PORT`` (``8766``).
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default=os.environ.get("TRACKING_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("TRACKING_PORT", "8766")))

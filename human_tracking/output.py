@@ -12,9 +12,14 @@ import time
 
 
 class JsonLinesSink:
-    """Appends every message as one JSON line to a file."""
+    """Sink that writes each tracking message as one JSON line to a file."""
 
     def __init__(self, path):
+        """Open ``path`` for writing, creating parent directories if needed.
+
+        Args:
+            path: Destination file path for the JSON-lines recording.
+        """
         folder = os.path.dirname(path)
         if folder:
             os.makedirs(folder, exist_ok=True)
@@ -23,23 +28,40 @@ class JsonLinesSink:
         print("Recording JSONL:", os.path.abspath(path), flush=True)
 
     def send(self, message):
-        """Write `message` as one JSON line, flushing at most once per second."""
+        """Serialize and write a single message line, flushing once per second.
+
+        Args:
+            message: JSON-serializable message dictionary.
+        """
         self._f.write(json.dumps(message) + "\n")
         now=time.monotonic()
         if now-self._last_flush>=1:
             self._f.flush();self._last_flush=now
 
     def close(self):
-        """Close the underlying output file."""
+        """Close the underlying output file handle."""
         self._f.close()
 
 
 class WebSocketSink:
-    """Starts a WebSocket server (ws://host:port) and broadcasts every message
-    as JSON text to all connected clients. The server runs in a background
-    thread, so send() never blocks the camera loop."""
+    """Broadcasts tracking messages as JSON text over a background WebSocket server.
+
+    Runs its asyncio event loop in a daemon thread so ``send()`` does not block
+    the camera capture loop.
+    """
 
     def __init__(self, host="localhost", port=8765):
+        """Start the WebSocket broadcast server on ``ws://{host}:{port}``.
+
+        Args:
+            host: Interface hostname or IP address to bind. Defaults to
+                ``"localhost"``.
+            port: TCP port to bind. Defaults to 8765.
+
+        Raises:
+            SystemExit: If ``websockets`` is missing/too old or the server fails
+                to bind the requested port.
+        """
         try:
             from websockets.asyncio.server import broadcast, serve
         except ImportError:
@@ -85,7 +107,13 @@ class WebSocketSink:
         print(f"WebSocket server running: ws://{host}:{port}")
 
     def send(self, message):
-        """Serialize `message` and schedule a non-blocking broadcast to all clients."""
+        """Serialize ``message`` and schedule a non-blocking broadcast to clients.
+
+        Silently skips sending if the background event loop has already closed.
+
+        Args:
+            message: JSON-serializable message dictionary.
+        """
         text = json.dumps(message)
         try:
             self._loop.call_soon_threadsafe(self._broadcast, self._clients, text)
@@ -93,7 +121,10 @@ class WebSocketSink:
             pass
 
     def close(self):
-        """Request shutdown of the background WebSocket server."""
+        """Request shutdown of the background WebSocket server.
+
+        Silently ignores ``RuntimeError`` if the event loop has already closed.
+        """
         if self._server is not None:
             try:
                 self._loop.call_soon_threadsafe(self._server.close)
@@ -102,18 +133,27 @@ class WebSocketSink:
 
 
 class MultiSink:
-    """Sends the same message to several sinks."""
+    """Composite sink that fans out each message to multiple child sinks."""
 
     def __init__(self, *sinks):
+        """Store the child sinks that will receive forwarded messages.
+
+        Args:
+            *sinks: Sink objects implementing ``send(message)`` and ``close()``.
+        """
         self._sinks = list(sinks)
 
     def send(self, message):
-        """Forward `message` to every configured sink."""
+        """Forward ``message`` to every configured child sink.
+
+        Args:
+            message: Message dictionary to deliver.
+        """
         for s in self._sinks:
             s.send(message)
 
     def close(self):
-        """Close every configured sink."""
+        """Close every configured child sink in order."""
         for s in self._sinks:
             s.close()
 

@@ -22,7 +22,14 @@ type Handler = (
   result: Behavior,
 ) => void;
 
-/** Only a dynamic body with usable mass can participate in movement. */
+/**
+ * Resolves rigid-body mass from explicit `mass_kg` or metric `density_kg_m3 * volume_m3` for dynamic bodies.
+ * @param data Validated `rigid_body` component payload.
+ * @param prop Scene object owning the component.
+ * @param units Scene coordinate units (`"m"` or `"relative"`).
+ * @param result Mutable behavior accumulator updated with `mass` when applicable.
+ * @throws {Error} When the resolved mass is non-finite or non-positive in 32-bit float range.
+ */
 function rigidBody(
   data: NonNullable<Physics["rigid_body"]>,
   prop: Prop,
@@ -46,6 +53,13 @@ function rigidBody(
     throw Error("Mass outside simulation range for " + prop.id);
 }
 
+/**
+ * Copies optional friction and restitution coefficients from the `contact` physics component.
+ * @param data Validated `contact` component payload.
+ * @param _prop Unused scene object reference.
+ * @param _units Unused scene units parameter.
+ * @param result Mutable behavior accumulator updated with `friction` and `restitution`.
+ */
 function contact(
   data: NonNullable<Physics["contact"]>,
   _prop: Prop,
@@ -61,7 +75,11 @@ const handlers = new Map<string, Handler>([
   ["contact", contact],
 ]);
 
-/** Validate known data while preserving unfamiliar components and fields. */
+/**
+ * Validates known physics component data against the OpenAPI schema while preserving unfamiliar fields.
+ * @param prop Scene object whose `physics` record is validated.
+ * @throws {Error} When AJV validation fails, including the object ID, instance path, and error message.
+ */
 export function validatePhysics(prop: Prop) {
   if (!validate(prop.physics)) {
     const issue = validate.errors![0];
@@ -71,7 +89,14 @@ export function validatePhysics(prop: Prop) {
   }
 }
 
-/** Resolve only registered behaviors. No scene mutation or synthetic estimates. */
+/**
+ * Resolves only registered physics behaviors without mutating the scene or inventing estimates.
+ * @param prop Scene object whose `physics` record is inspected.
+ * @param units Scene coordinate units (`"m"` or `"relative"`).
+ * @param warnings Mutable set receiving IDs of unsupported components or unrecognized fields.
+ * @param registry Optional handler map overriding the default component handlers.
+ * @returns Resolved `Behavior` containing supported mass, friction, and restitution values.
+ */
 export function behavior(
   prop: Prop,
   units: Scene["units"],
@@ -95,7 +120,11 @@ export function behavior(
   return result;
 }
 
-/** Build validated fallback defaults for every supported physics component from the schema. */
+/**
+ * Builds validated fallback defaults for every supported physics component from the OpenAPI schema.
+ * @returns Default physics object conforming to the schema.
+ * @throws {Error} When a schema component lacks defaults or the constructed defaults fail validation.
+ */
 export function defaultPhysics(): Physics {
   const defaults: Record<string, Record<string, unknown>> = {};
   for (const [id, compSchema] of Object.entries<any>(schema.properties ?? {})) {
@@ -122,7 +151,11 @@ export function defaultPhysics(): Physics {
   return defaults as Physics;
 }
 
-/** Upgrade the flat v1 fields in memory, including its zero-mass fixed bodies. */
+/**
+ * Upgrades flat v1 scene physics fields to the structured v2 schema in memory, including zero-mass fixed bodies.
+ * @param scene Raw parsed scene manifest (mutated in place when `version === 1`).
+ * @returns Upgraded v2 scene object, or the input unchanged if it is not a v1 manifest.
+ */
 export function upgradeArchive(scene: any) {
   if (scene?.version !== 1 || !Array.isArray(scene.objects)) return scene;
   for (const prop of scene.objects) {

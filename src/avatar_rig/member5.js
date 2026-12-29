@@ -10,7 +10,12 @@ const finite=Number.isFinite;
 const clamp=(x,l=0,h=1)=>Math.max(l,Math.min(h,x));
 const validPoint=p=>p&&[p.x,p.y,p.z].every(finite);
 const validArray=(a,n)=>Array.isArray(a)&&(a.length===0||a.length===n);
-/** Validates a Member 5 v1.0 `landmarks` or `control` message and throws on malformed fields. */
+/**
+ * Validates a Member 5 v1.0 `landmarks` or `control` message and throws on malformed fields.
+ * @param m Raw parsed JSON message from the tracking WebSocket.
+ * @returns Validated message object.
+ * @throws {Error} On wrong version, negative/non-finite timestamp, malformed arrays/points/visibility, or invalid control fields.
+ */
 export function validateMember5(m){
   if(!m||m.version!=='1.0'||!finite(m.timestamp)||m.timestamp<0)
     throw Error('Expected Member 5 v1.0 message with nonnegative timestamp.');
@@ -36,7 +41,13 @@ export function validateMember5(m){
 }
 /** Default camera dimensions and mirroring assumptions for incoming tracking frames. */
 export const DEFAULT_CAMERA={width:640,height:480,mirrored:true,swapPoseSides:true};
-/** Converts a validated Member 5 `landmarks` message into the internal v1 17-point frame format. */
+/**
+ * Converts a validated Member 5 `landmarks` message into the internal v1 17-point frame format.
+ * @param message Validated Member 5 `landmarks` payload.
+ * @param options Optional camera overrides (`width`, `height`, `mirrored`, `swapPoseSides`).
+ * @returns Adapted v1 tracking frame with COCO keypoints, optional world keypoints, and hand landmarks.
+ * @throws {Error} When `message` is not a valid `landmarks` message or camera options are invalid.
+ */
 export function adaptLandmarks(message,options={}){
   const m=validateMember5(message);
   if(m.type!=='landmarks')throw Error('Expected landmarks message.');
@@ -65,6 +76,11 @@ export function adaptLandmarks(message,options={}){
 // Member 5 repeats move/idle even while grabbing, and release must always win.
 /** Maintains calibrated tracking state, monotonic message ordering, and control timeouts for an avatar runtime. */
 export class Member5Session {
+  /**
+   * Creates a tracking session adapter attached to an `AvatarRuntime`.
+   * @param runtime Avatar runtime receiving adapted landmark frames and live control updates.
+   * @param opts Optional default camera configuration overrides.
+   */
   constructor(runtime,opts={}){
     this.runtime=runtime;this.options={...DEFAULT_CAMERA,...opts,swapPoseSides:opts.swapPoseSides??(opts.mirrored??DEFAULT_CAMERA.mirrored)};
     this.calibrator=new CoordinateCalibrator(this.options);
@@ -72,6 +88,13 @@ export class Member5Session {
     this.lastTimes={control:-Infinity,landmarks:-Infinity};
     this.stats={control:0,landmarks:0,dropped:0};
   }
+  /**
+   * Validates, orders, calibrates, and applies an incoming Member 5 WebSocket message.
+   * @param message Raw parsed JSON message from the tracker.
+   * @param now Monotonic timestamp in milliseconds (defaults to `performance.now()`).
+   * @returns `true` if accepted and applied, or `false` if dropped as out-of-order.
+   * @throws {Error} When `message` fails Member 5 schema validation.
+   */
   accept(message,now=performance.now()){
     const m=validateMember5(message);
     if(m.timestamp<this.lastTimes[m.type]){this.stats.dropped++;return false;}
@@ -88,12 +111,20 @@ export class Member5Session {
     }
     return true;
   }
+  /**
+   * Reconfigures camera orientation options and resets calibration and tracked landmark state.
+   * @param opts Camera configuration `{ width?, height?, mirrored?, swapPoseSides? }`.
+   */
   configure(opts){
     this.options={...DEFAULT_CAMERA,...opts,swapPoseSides:opts.swapPoseSides??(opts.mirrored??DEFAULT_CAMERA.mirrored)};
     this.calibrator.configure(this.options);
     this.lastLandmarks=null;
     this.runtime.setTracking(null);
   }
+  /**
+   * Translates a validated `control` message into persistent holding, moving, and per-hand finger mode state.
+   * @param m Validated Member 5 `control` message.
+   */
   applyControl(m){
     const holding=m.action!=='release'&&m.grabbing&&['left','right'].includes(m.hand);
     // During body loss the upstream contract retains a hand grab temporarily.
@@ -113,12 +144,17 @@ export class Member5Session {
     this.runtime.setLiveControl({holding,moving,hand:holding?m.hand:'right',fingerModes,
       ...(heldSides!==undefined?{heldSides:heldSides.length||!holding?heldSides:[m.hand]}:{})});
   }
+  /**
+   * Clears active hold and movement control state if no control message arrived within 1 second.
+   * @param now Monotonic timestamp in milliseconds (defaults to `performance.now()`).
+   */
   tick(now=performance.now()){
     if(this.lastControl && now-this.lastControlAt>1000){
       this.runtime.setLiveControl({holding:false,moving:false,hand:'right'});
       this.lastControl=null;
     }
   }
+  /** Resets calibration, timestamps, cached messages, and runtime tracking/control state. */
   reset(){
     this.calibrator.configure(this.options);
     this.lastControl=null;this.lastControlAt=-Infinity;this.lastLandmarks=null;
@@ -127,7 +163,14 @@ export class Member5Session {
     this.runtime.setLiveControl({holding:false,moving:false,hand:'right'});
   }
 }
-/** Estimates normalized `[0, 1]` flexion ratios for a 4-point finger chain using relative image coordinates. */
+/**
+ * Estimates normalized `[0, 1]` flexion ratios for a 4-point finger chain using relative image coordinates.
+ * @param points Array of 21 hand landmark objects `{ x, y, z }`.
+ * @param chain Four landmark indices ordered from knuckle to fingertip.
+ * @param width Image width in pixels (defaults to `640`).
+ * @param height Image height in pixels (defaults to `480`).
+ * @returns Three normalized flexion ratios `[joint0, joint1, joint2]`, or `null` if landmarks are invalid/degenerate.
+ */
 export function fingerFlex(points,chain,width=640,height=480){
   if(!Array.isArray(points)||points.length!==21||!points.every(validPoint))return null;
   const [a,b,c,d]=chain.map(i=>points[i]);

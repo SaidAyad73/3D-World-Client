@@ -29,7 +29,17 @@ SWAP_HANDS = True
 
 
 def swap_hands(result):
-    """Return a copy of the result with left and right hands exchanged."""
+    """Return a copy of a tracking result with left and right hands exchanged.
+
+    Swaps ``left_hand``/``right_hand``, ``left_score``/``right_score``, and
+    ``left_hand_world``/``right_hand_world`` (when present).
+
+    Args:
+        result: Per-frame ``TrackingResult`` dataclass or compatible object.
+
+    Returns:
+        Shallow copy of ``result`` with left and right hand fields swapped.
+    """
     changes = dict(left_hand=result.right_hand, right_hand=result.left_hand,
                    left_score=result.right_score, right_score=result.left_score)
     if hasattr(result, "left_hand_world"):
@@ -43,9 +53,18 @@ def swap_hands(result):
 
 
 class Stats:
-    """Collects FPS and latency numbers (used for the evaluation step)."""
+    """Collects frame latency, FPS, and detection-rate statistics.
+
+    Attributes:
+        latency_ms (list[float]): Per-frame tracker + gesture processing times in ms.
+        frame_dt_ms (list[float]): Intervals between consecutive recorded frames in ms.
+        body_ok (int): Count of frames with a detected pose.
+        hand_ok (int): Count of frames with at least one detected hand.
+        frames (int): Total number of recorded frames.
+    """
 
     def __init__(self):
+        """Initialize empty latency, frame-interval, and detection counters."""
         self.latency_ms = []        # tracker + gesture processing time per frame
         self.frame_dt_ms = []       # time between consecutive frames
         self.body_ok = 0
@@ -54,7 +73,14 @@ class Stats:
         self._last = None
 
     def record(self, now_s, latency_ms, has_body, has_hand):
-        """Record per-frame timestamp, processing latency, and detection flags."""
+        """Record metrics for a single processed frame.
+
+        Args:
+            now_s: Current monotonic timestamp in seconds.
+            latency_ms: Processing duration for this frame in milliseconds.
+            has_body: Truthy if a body pose was detected.
+            has_hand: Truthy if at least one hand was detected.
+        """
         if self._last is not None:
             self.frame_dt_ms.append((now_s - self._last) * 1000.0)
         self._last = now_s
@@ -64,7 +90,11 @@ class Stats:
         self.hand_ok += bool(has_hand)
 
     def summary(self):
-        """Return a human-readable summary of latency, FPS, and detection rates."""
+        """Format aggregate latency, FPS, and detection-rate statistics.
+
+        Returns:
+            str: Multi-line summary string, or ``"no frames processed"`` if empty.
+        """
         if not self.frames:
             return "no frames processed"
         lat = sorted(self.latency_ms)
@@ -81,9 +111,35 @@ class Stats:
 
 
 class Pipeline:
-    """One frame in -> messages out. No camera / window code here (so it is testable)."""
+    """Processes one frame into contract messages without camera or UI coupling.
+
+    Attributes:
+        tracker: Frame tracker exposing ``process(frame_bgr, ts_ms)``.
+        engine: Gesture engine exposing ``update(result, aspect)``.
+        sink: Message sink exposing ``send(message)``.
+        landmarks_every (int): Emit a landmarks message every N frames (0 disables).
+        clock (Callable[[], float]): High-resolution clock returning seconds.
+        legacy_contract (bool): Omit optional v3.2 telemetry and world-hand fields.
+        manual_calibration_reset (bool): Flag emitted once after a manual reset.
+        stats (Stats): Running latency, FPS, and detection counters.
+        last_event (dict | None): Most recently emitted control event.
+        last_result: Most recent ``TrackingResult`` after hand swap/stabilization.
+    """
 
     def __init__(self, tracker, engine, sink, landmarks_every=3, clock=time.perf_counter, legacy_contract=False):
+        """Initialize the per-frame tracking pipeline.
+
+        Args:
+            tracker: Tracker instance implementing ``process(frame_bgr, ts_ms)``.
+            engine: Gesture engine implementing ``update(result, aspect)``.
+            sink: Sink instance implementing ``send(message)``.
+            landmarks_every: Emit a landmarks message every N frames (0 = never).
+                Defaults to 3.
+            clock: Callable returning monotonic seconds for latency measurement.
+                Defaults to ``time.perf_counter``.
+            legacy_contract: If True, omit optional telemetry and world-hand
+                fields for strict v1.0 consumers. Defaults to False.
+        """
         self.tracker, self.engine, self.sink = tracker, engine, sink
         self.landmarks_every = landmarks_every
         self.clock = clock
@@ -97,7 +153,18 @@ class Pipeline:
         self._fps = None
 
     def step(self, frame_bgr, ts_ms):
-        """`frame_bgr` must already be mirrored (cv2.flip) like in the demos."""
+        """Process one mirrored BGR frame and send contract messages to ``sink``.
+
+        Always emits one ``control`` event and emits a ``landmarks`` message
+        every ``landmarks_every`` frames (when non-zero).
+
+        Args:
+            frame_bgr: Mirrored (``cv2.flip``) BGR frame array.
+            ts_ms: Strictly increasing frame timestamp in milliseconds.
+
+        Returns:
+            dict: The emitted contract v1.0 ``control`` event message.
+        """
         t0 = self.clock()
         result = self.tracker.process(frame_bgr, ts_ms)
         if SWAP_HANDS:
@@ -167,21 +234,34 @@ class Pipeline:
 
 
 class ConsoleSink:
-    """Prints grab / release events (the important ones) to the terminal."""
+    """Sink that prints grab and release control events to stdout."""
 
     def send(self, message):
-        """Print grab and release control events with timestamp, hand, and confidence."""
+        """Print a formatted line for ``grab`` or ``release`` control events.
+
+        Args:
+            message: Tracking message dictionary.
+        """
         if message["type"] == "control" and message["action"] in ("grab", "release"):
             print(f"[{message['timestamp'] / 1000:7.2f}s] {message['action'].upper():<8} "
                   f"hand={message['hand']} conf={message['confidence']:.2f}")
 
     def close(self):
-        """No-op to satisfy the sink interface."""
+        """No-op closing method satisfying the sink interface."""
         pass
 
 
 def _draw_preview(cv2, frame, result, event, engine, fps):
-    """Overlay tracked landmarks and calibration/guard status text onto `frame`."""
+    """Draw tracked landmarks and calibration/guard status overlays onto ``frame``.
+
+    Args:
+        cv2: OpenCV module reference.
+        frame: Mutable BGR image array drawn on in place.
+        result: ``TrackingResult`` containing pose and hand landmarks.
+        event: Most recent emitted ``control`` event dictionary.
+        engine: ``GestureEngine`` supplying debug calibration and mode state.
+        fps: Smoothed frames-per-second display value.
+    """
     h, w = frame.shape[:2]
 
     def px(p):
@@ -240,7 +320,12 @@ def _draw_preview(cv2, frame, result, event, engine, fps):
 
 
 def main():
-    """Parse CLI arguments and run the real-time camera tracking loop."""
+    """Parse CLI arguments and run the real-time camera tracking loop.
+
+    Raises:
+        SystemExit: If ROI flags are used outside ``--mode fast`` or the
+            selected camera cannot be opened.
+    """
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--camera", type=int, default=0)

@@ -10,13 +10,25 @@ import {HandRetargeter} from './handRetargeting.js';
 
 /** Animation clip names that must exist in the loaded avatar GLB. */
 export const REQUIRED_CLIPS=['Idle','Walk','GrabLeft','GrabRight','InteractLeft','InteractRight'];
-/** Loads an avatar GLB from `url` and initializes an `AvatarRuntime`. */
+/**
+ * Loads an avatar GLB from `url` and initializes an `AvatarRuntime`.
+ * @param url URL of the humanoid GLB asset containing skinned meshes and required clips.
+ * @returns Initialized `AvatarRuntime` instance.
+ * @throws {Error} When the GLB fails to load, lacks a skinned mesh, or is missing required clips.
+ */
 export async function loadAvatar(url='/assets/avatar.glb'){
   const gltf=await new GLTFLoader().loadAsync(url);
   return new AvatarRuntime(gltf.scene,gltf.animations);
 }
 /** Manages animation mixer playback, live control overlays, and guarded pose/hand retargeting. */
 export class AvatarRuntime {
+  /**
+   * Creates an avatar runtime from a loaded GLTF scene root and animation clips.
+   * @param root Root `THREE.Object3D` of the avatar GLB scene.
+   * @param clips Animation clips extracted from the GLB.
+   * @param options Optional runtime settings (`clock` timestamp provider and `adaptive` smoothing toggle).
+   * @throws {Error} When no skinned mesh exists, required bones are missing, or required clips are absent.
+   */
   constructor(root,clips,{clock=()=>performance.now(),adaptive=true}={}){
     this.clock=clock;
     this.root=root; this.rawBones=new Map(); this.skinCount=0;
@@ -46,6 +58,12 @@ export class AvatarRuntime {
     this.active=null; this.state='idle'; this.hand='Right'; this.frame=null; this.frameReceived=0;
     this.setState('idle');
   }
+  /**
+   * Transitions the animation mixer to the clip matching the requested state and active hand.
+   * @param state Animation state (`"idle"`, `"move"`, `"grab"`, or `"interact"`).
+   * @param hand Active hand suffix (`"Left"` or `"Right"`).
+   * @throws {Error} When `state` or `hand` is invalid.
+   */
   setState(state,hand='Right'){
     if(!['idle','move','grab','interact'].includes(state))throw Error('Unknown animation state '+state);
     if(!['Left','Right'].includes(hand))throw Error('Invalid hand');
@@ -59,7 +77,12 @@ export class AvatarRuntime {
     if(this.active)next.crossFadeFrom(this.active,.22,false);
     this.active=next; this.state=state; this.hand=hand;
   }
-  /** Accept commands from Member 6. This controls appearance only, never navigation or object state. */
+  /**
+   * Accepts legacy appearance commands controlling clip state only (never navigation or object state).
+   * @param event Command payload `{ schemaVersion?, action, hand?, confidence? }`.
+   * @returns `true` if the command was applied, or `false` if skipped due to low confidence.
+   * @throws {Error} On unsupported schema version, invalid confidence, or invalid hand label.
+   */
   command(event){
     if(!event || (event.schemaVersion!==undefined&&event.schemaVersion!==1))throw Error('Unsupported command schema');
     const {action,hand='right',confidence=1}=event;
@@ -71,6 +94,10 @@ export class AvatarRuntime {
     this.setState(action==='release'?'idle':action,side);
     return true;
   }
+  /**
+   * Updates live tracking control state, enabling walk-leg overlays and per-hand finger mode retention.
+   * @param params Control state `{ holding, moving, hand?, heldSides?, fingerModes? }`.
+   */
   setLiveControl({holding,moving,hand='right',heldSides,fingerModes={}}){
     this.liveMode=true;
     this.liveHeldSides=Array.isArray(heldSides)?new Set(holding?heldSides.filter(s=>s==='left'||s==='right').map(s=>s==='left'?'Left':'Right'):[]):null;
@@ -87,11 +114,20 @@ export class AvatarRuntime {
     this.walkOverlay=overlay;
     this.setState(holding?'grab':moving?'move':'idle',hand==='left'?'Left':'Right');
   }
+  /**
+   * Stores the latest validated v1 tracking frame (or clears tracking state when `null`).
+   * @param frame Adapted v1 tracking frame, or `null` to reset hand retargeting input.
+   * @throws {Error} When a non-null frame fails `validateFrame`.
+   */
   setTracking(frame){
     if(frame===null)this.handRetargeter.resetInput();
     this.frame=frame===null?null:validateFrame(frame);
     this.frameReceived=this.clock();
   }
+  /**
+   * Advances the animation mixer, optional walk overlay, and guarded arm/hand retargeters.
+   * @param dt Elapsed time step in seconds.
+   */
   update(dt){
     for(const [bone,q] of this.animationPose)bone.quaternion.copy(q);
     for(const [bone,p] of this.animationPositions)bone.position.copy(p);

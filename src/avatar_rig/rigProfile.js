@@ -20,7 +20,12 @@ for(const s of ['Left','Right']){
     Pinky:['Pinky','HandPinky1'],PinkyTip:['PinkyTip','HandPinky2'],Pinky3:['Pinky3','HandPinky3']
   })) aliases[s+canonical]=alternatives.map(a=>s+a);
 }
-/** Maps raw rig bones to canonical names, validates required humanoid limbs, and identifies the rig kind. */
+/**
+ * Maps raw rig bones to canonical names, validates required humanoid limbs, and identifies the rig kind.
+ * @param rawBones Map of raw GLTF bone names to `THREE.Bone` instances.
+ * @returns Object `{ bones, kind }` containing the aliased bone map and detected rig label.
+ * @throws {Error} When any required left/right arm or leg bone is missing after alias resolution.
+ */
 export function resolveRig(rawBones){
   const indexed=new Map([...rawBones].map(([n,b])=>[normalize(n),b]));
   const bones=new Map(rawBones);

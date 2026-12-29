@@ -2,7 +2,10 @@
  * Built-in sample scene generator used as the initial playable environment.
  */
 import type { Scene } from "./types";
-/** Open practice platform with a parcel in reach at spawn. */
+/**
+ * Builds the open practice platform sample scene with a parcel, sofa, cushions, table, and book.
+ * @returns Scene bundle containing the manifest and an empty asset map (all props use primitive boxes).
+ */
 export function sampleScene() {
   const scene: Scene = {
     version: 2,

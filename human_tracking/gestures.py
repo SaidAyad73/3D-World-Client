@@ -11,12 +11,31 @@ MCPS = (5, 9, 13, 17)                                 # index..pinky knuckles
 
 
 def _dist(a, b, aspect=1.0, world=False):
-    """Euclidean distance between two landmarks; ignores z unless `world` is True."""
+    """Compute Euclidean distance between two landmarks.
+
+    Args:
+        a: First landmark with ``x``, ``y``, and ``z`` attributes.
+        b: Second landmark with ``x``, ``y``, and ``z`` attributes.
+        aspect: Width-to-height aspect correction applied to ``x``. Defaults to 1.0.
+        world: Include the ``z`` component when True. Defaults to False.
+
+    Returns:
+        float: Aspect-corrected 2D distance or 3D distance.
+    """
     return math.sqrt(((a.x-b.x)*aspect)**2+(a.y-b.y)**2+((a.z-b.z)**2 if world else 0.0))
 
 
 def _shape(v, dead, full):
-    """Deadzone then linear ramp to +-1 at `full`."""
+    """Apply a symmetric deadzone and linear ramp to ``[-1.0, 1.0]``.
+
+    Args:
+        v: Raw signed signal value.
+        dead: Deadzone threshold below which output is 0.0.
+        full: Magnitude at which output saturates at ``+-1.0``.
+
+    Returns:
+        float: Shaped control value in ``[-1.0, 1.0]``.
+    """
     a = abs(v)
     if a <= dead:
         return 0.0
@@ -35,23 +54,43 @@ class GrabDetector:
 
     def __init__(self, pinch_on=0.30, pinch_off=0.50,
                  fist_on=1.10, fist_off=1.40, debounce=3):
+        """Initialize pinch/fist thresholds and reset latch state.
+
+        Args:
+            pinch_on: Pinch ratio threshold to enter grab. Defaults to 0.30.
+            pinch_off: Pinch ratio threshold to allow release. Defaults to 0.50.
+            fist_on: Fist ratio threshold to enter grab. Defaults to 1.10.
+            fist_off: Fist ratio threshold to allow release. Defaults to 1.40.
+            debounce: Consecutive valid frames required for a transition.
+                Defaults to 3.
+        """
         self.pinch_on, self.pinch_off = pinch_on, pinch_off
         self.fist_on, self.fist_off = fist_on, fist_off
         self.debounce = debounce
         self.reset()
 
     def reset(self):
-        """Clear latched grab state and debounce counter."""
+        """Clear latched grab state and pending debounce counter."""
         self.active = False
         self._count = 0
 
     def interrupt(self):
-        """Reset the debounce counter without changing latched state."""
+        """Reset the debounce counter without altering ``active``."""
         self._count = 0
 
     @staticmethod
     def pinch_ratio(hand, aspect=1.0, world=False):
-        """Thumb-to-index tip distance normalized by palm length, or None if degenerate."""
+        """Compute thumb-to-index tip distance normalized by palm length.
+
+        Args:
+            hand: Sequence of 21 hand landmarks.
+            aspect: Width-to-height ratio for 2D distance. Defaults to 1.0.
+            world: Include ``z`` coordinate when True. Defaults to False.
+
+        Returns:
+            float | None: Normalized pinch ratio, or ``None`` if palm length is
+            degenerate (``< 1e-6``).
+        """
         palm = _dist(hand[WRIST], hand[MIDDLE_MCP], aspect, world)
         if palm < 1e-6:
             return None
@@ -59,7 +98,17 @@ class GrabDetector:
 
     @staticmethod
     def fist_ratio(hand, aspect=1.0, world=False):
-        """Mean wrist-to-fingertip distance normalized by wrist-to-MCP length, or None."""
+        """Compute mean wrist-to-fingertip distance normalized by wrist-to-knuckle length.
+
+        Args:
+            hand: Sequence of 21 hand landmarks.
+            aspect: Width-to-height ratio for 2D distance. Defaults to 1.0.
+            world: Include ``z`` coordinate when True. Defaults to False.
+
+        Returns:
+            float | None: Mean curl ratio across index through pinky, or
+            ``None`` if any knuckle base distance is degenerate (``< 1e-6``).
+        """
         vals = []
         for tip, mcp in zip(TIPS, MCPS):
             base = _dist(hand[WRIST], hand[mcp], aspect, world)
@@ -69,7 +118,17 @@ class GrabDetector:
         return sum(vals) / len(vals)
 
     def update(self, hand, aspect=1.0, world=False):
-        """Returns "grab" or "release" on a change, otherwise None."""
+        """Update grab state from one hand observation.
+
+        Args:
+            hand: Sequence of 21 hand landmarks.
+            aspect: Width-to-height ratio for 2D distance. Defaults to 1.0.
+            world: Include ``z`` coordinate when True. Defaults to False.
+
+        Returns:
+            str | None: ``"grab"`` or ``"release"`` on a confirmed transition,
+            otherwise ``None``.
+        """
         pr = self.pinch_ratio(hand, aspect, world)
         fr = self.fist_ratio(hand, aspect, world)
         if pr is None or fr is None:
@@ -107,7 +166,17 @@ class SplitGrabDetector(GrabDetector):
         self._mode_counts = [0, 0]
 
     def update(self, hand, aspect=1., world=False):
-        """Update pinch and fist latches independently; return 'grab', 'release', or None."""
+        """Update pinch and fist latches independently.
+
+        Args:
+            hand: Sequence of 21 hand landmarks.
+            aspect: Width-to-height ratio for 2D distance. Defaults to 1.0.
+            world: Include ``z`` coordinate when True. Defaults to False.
+
+        Returns:
+            str | None: ``"grab"`` or ``"release"`` when overall latched state
+            changes, otherwise ``None``.
+        """
         pr=self.pinch_ratio(hand,aspect,world)
         fr=self.fist_ratio(hand,aspect,world)
         if pr is None or fr is None:
@@ -137,7 +206,17 @@ class HybridGrabDetector(SplitGrabDetector):
 
     @staticmethod
     def palm_area(hand, aspect):
-        """Normalized projected palm parallelogram area used to reject edge-on views."""
+        """Compute projected palm parallelogram area divided by squared palm length.
+
+        Small values indicate an edge-on or degenerate palm observation.
+
+        Args:
+            hand: Sequence of 21 image-space hand landmarks.
+            aspect: Frame width-to-height ratio.
+
+        Returns:
+            float: Normalized projected palm area (0.0 if palm length is tiny).
+        """
         # Projected palm parallelogram area / squared palm length; small
         # values indicate an edge-on/degenerate observation.
         u = ((hand[9].x-hand[0].x)*aspect, hand[9].y-hand[0].y)
@@ -147,7 +226,14 @@ class HybridGrabDetector(SplitGrabDetector):
 
     @staticmethod
     def index_bend(points):
-        """Sum of the two index finger joint flexion angles in degrees."""
+        """Compute the sum of the two index-finger joint flexion angles.
+
+        Args:
+            points: Sequence of 21 3D hand landmarks.
+
+        Returns:
+            float: Combined PIP + DIP bend angle in degrees.
+        """
         def angle(a,b,c):
             u=[getattr(b,k)-getattr(a,k) for k in "xyz"]
             v=[getattr(c,k)-getattr(b,k) for k in "xyz"]
@@ -156,11 +242,33 @@ class HybridGrabDetector(SplitGrabDetector):
         return angle(points[5],points[6],points[7])+angle(points[6],points[7],points[8])
 
     def _pinch_veto(self,p2,p3,area,active):
-        """Return True when a frontal open image observation vetoes a world pinch."""
+        """Decide whether a frontal open image observation vetoes a world pinch.
+
+        Args:
+            p2: 2D image-space pinch ratio.
+            p3: 3D world-space pinch ratio.
+            area: Normalized projected palm area.
+            active: Whether the pinch latch is currently active.
+
+        Returns:
+            bool: ``True`` to veto the pinch reading as open.
+        """
         return area>=.38 and p2>.55 and p3>.30
 
     def update_observations(self, image, world, aspect):
-        """Update grab state from paired image and optional world hand landmarks."""
+        """Update grab state from paired image and optional world landmarks.
+
+        Populates ``self.evidence`` with diagnostic pinch geometry fields.
+
+        Args:
+            image: Sequence of 21 normalized image-space hand landmarks.
+            world: Optional sequence of 21 metric world-space hand landmarks.
+            aspect: Frame width-to-height ratio.
+
+        Returns:
+            str | None: ``"grab"`` or ``"release"`` on a confirmed transition,
+            otherwise ``None``.
+        """
         p2=self.pinch_ratio(image,aspect,False)
         p3=self.pinch_ratio(world,1.,True) if world else None
         fr=self.fist_ratio(world,1.,True) if world else self.fist_ratio(image,aspect,False)
@@ -212,14 +320,37 @@ class ReliableHybridGrabDetector(HybridGrabDetector):
         self._handoff_frames=0
 
     def _pinch_veto(self,p2,p3,area,active):
-        """Also block starting a pinch when a frontal palm is clearly open in 2D."""
+        """Veto contradictory pinch observations, stricter when starting a latch.
+
+        Args:
+            p2: 2D image-space pinch ratio.
+            p3: 3D world-space pinch ratio.
+            area: Normalized projected palm area.
+            active: Whether the pinch latch is currently active.
+
+        Returns:
+            bool: ``True`` to reject the pinch observation as open.
+        """
         # A visibly open frontal hand may have a spurious low metric distance,
         # particularly after occlusion. Do not START a pinch on contradictory
         # evidence. Existing latches retain V3.7's release hysteresis.
         return super()._pinch_veto(p2,p3,area,active) or (not active and area>=.38 and p2>.65)
 
     def update_observations(self,image,world,aspect):
-        """Update grab state and bridge up to two frames during an in-flight mode handoff."""
+        """Update grab state and bridge up to two frames during a mode handoff.
+
+        Prevents spurious release/re-grab flicker when one latch expires while
+        the opposite mode already has an in-flight debounce candidate.
+
+        Args:
+            image: Sequence of 21 normalized image-space hand landmarks.
+            world: Optional sequence of 21 metric world-space hand landmarks.
+            aspect: Frame width-to-height ratio.
+
+        Returns:
+            str | None: ``"grab"`` or ``"release"`` on a confirmed transition,
+            otherwise ``None``.
+        """
         was=self.active
         edge=super().update_observations(image,world,aspect)
         if self.active:
@@ -250,6 +381,22 @@ class MoveEstimator:
 
     def __init__(self, calib_frames=30, skip_frames=30, vis_min=0.5, min_face=0.01,
                  dead_x=0.15, full_x=0.5, dead_z=0.10, full_z=0.30, debounce=3):
+        """Initialize displacement-based movement calibration and shaping settings.
+
+        Args:
+            calib_frames: Number of stable neutral frames averaged for baseline.
+                Defaults to 30.
+            skip_frames: Initial valid frames skipped before calibration starts.
+                Defaults to 30.
+            vis_min: Minimum pose landmark visibility threshold. Defaults to 0.5.
+            min_face: Minimum eye-to-mouth height to retain face diagnostics.
+                Defaults to 0.01.
+            dead_x: Lateral deadzone in shoulder widths. Defaults to 0.15.
+            full_x: Lateral saturation threshold in shoulder widths. Defaults to 0.5.
+            dead_z: Depth deadzone ratio. Defaults to 0.10.
+            full_z: Depth saturation ratio. Defaults to 0.30.
+            debounce: Consecutive frames required to start motion. Defaults to 3.
+        """
         self.calib_frames, self.skip_frames = calib_frames, skip_frames
         self.vis_min, self.min_face = vis_min, min_face
         self.dead_x, self.full_x = dead_x, full_x
@@ -287,7 +434,15 @@ class MoveEstimator:
         return len(self._samples) / self.calib_frames
 
     def _measure(self, pose):
-        """Extract shoulder center/width and optional face, hip, and torso measurements."""
+        """Extract shoulder geometry and optional face/hip/torso metrics from a pose.
+
+        Args:
+            pose: Sequence of 33 pose landmarks with ``x``, ``y``, and ``visibility``.
+
+        Returns:
+            tuple | None: ``(cx, sw, fh, hw, th)`` where optional fields may be
+            ``None``, or ``None`` if shoulders are unreliable or too narrow.
+        """
         l, r = pose[L_SH], pose[R_SH]
         if min(l.visibility, r.visibility) < self.vis_min:
             return None
@@ -309,7 +464,15 @@ class MoveEstimator:
         return cx, sw, fh, hw, th
 
     def update(self, pose):
-        """Calibrate from neutral frames or return (x, 0, z) displacement direction."""
+        """Advance calibration or estimate ``(x, 0.0, z)`` movement direction.
+
+        Args:
+            pose: Sequence of 33 normalized pose landmarks.
+
+        Returns:
+            tuple[float, float, float]: Shaped ``(x, 0.0, z)`` direction vector
+            in ``[-1.0, 1.0]``.
+        """
         zero = (0.0, 0.0, 0.0)
         m = self._measure(pose)
         if m is None:
@@ -353,7 +516,19 @@ class MoveEstimator:
                 self._axis(1, depth, self.dead_z, self.full_z))
 
     def _axis(self, i, value, dead, full):
-        """Apply hysteresis, debounce, and linear ramp shaping to one motion axis."""
+        """Apply hysteresis, start debounce, and linear shaping to one axis.
+
+        Returns to 0 immediately inside ``0.65 * dead``.
+
+        Args:
+            i: Axis index (0 for lateral ``x``, 1 for depth ``z``).
+            value: Raw signed deviation from neutral.
+            dead: Deadzone threshold required to initiate motion.
+            full: Deviation magnitude mapped to ``+-1.0``.
+
+        Returns:
+            float: Shaped axis command in ``[-1.0, 1.0]``.
+        """
         if abs(value) <= .65*dead:
             self._motion[i] = self._pending[i] = self._counts[i] = 0
             return 0.0
@@ -383,6 +558,18 @@ class TorsoLeanEstimator(MoveEstimator):
     """
     def __init__(self, calib_frames=30, skip_frames=30, vis_min=.5,
                  dead_x=.15, full_x=.50, dead_z=.16, full_z=.50, debounce=3):
+        """Initialize torso-relative lean estimator parameters.
+
+        Args:
+            calib_frames: Neutral frames required for baseline calibration. Defaults to 30.
+            skip_frames: Initial valid frames skipped before calibration. Defaults to 30.
+            vis_min: Minimum visibility for shoulder and hip landmarks. Defaults to 0.5.
+            dead_x: Lateral lean deadzone. Defaults to 0.15.
+            full_x: Lateral lean saturation threshold. Defaults to 0.50.
+            dead_z: Depth lean deadzone. Defaults to 0.16.
+            full_z: Depth lean saturation threshold. Defaults to 0.50.
+            debounce: Consecutive frames required to start motion. Defaults to 3.
+        """
         super().__init__(calib_frames, skip_frames, vis_min,
                          dead_x=dead_x, full_x=full_x, dead_z=dead_z,
                          full_z=full_z, debounce=debounce)
@@ -406,7 +593,17 @@ class TorsoLeanEstimator(MoveEstimator):
         self._counts = [0, 0]
 
     def _lean(self, pose, pose_world, aspect):
-        """Compute lateral image lean, metric depth lean, shoulder width, and torso height."""
+        """Compute lateral image torso slope and optional metric depth slope.
+
+        Args:
+            pose: Sequence of 33 normalized image-space pose landmarks.
+            pose_world: Optional sequence of 33 metric world-space pose landmarks.
+            aspect: Frame width-to-height ratio.
+
+        Returns:
+            tuple | None: ``(x, z, sw, dy)`` where ``z`` may be ``None``, or
+            ``None`` if required shoulder/hip landmarks are invalid.
+        """
         ids = (11, 12, 23, 24)
         if not pose or len(pose) != 33:
             return None
@@ -431,7 +628,16 @@ class TorsoLeanEstimator(MoveEstimator):
         return x, z, sw, dy
 
     def update(self, pose, pose_world=None, aspect=4/3):
-        """Calibrate upright neutral lean or return (x, 0, z) torso-relative direction."""
+        """Calibrate upright neutral lean or return ``(x, 0.0, z)`` lean direction.
+
+        Args:
+            pose: Sequence of 33 normalized image-space pose landmarks, or ``None``.
+            pose_world: Optional sequence of 33 metric world-space pose landmarks.
+            aspect: Frame width-to-height ratio. Defaults to ``4/3``.
+
+        Returns:
+            tuple[float, float, float]: Shaped torso-relative direction vector.
+        """
         zero = (0., 0., 0.)
         m = self._lean(pose, pose_world, aspect)
         self.valid = m is not None
@@ -487,6 +693,20 @@ class StableLeanEstimator(TorsoLeanEstimator):
     def __init__(self, calib_frames=30, skip_frames=30, vis_min=.5,
                  dead_x=.15, full_x=.50, dead_z=.20, full_z=.50,
                  debounce=3, loss_reset_ms=1500):
+        """Initialize dual-cue lean estimator and body-loss reset timeout.
+
+        Args:
+            calib_frames: Neutral frames required for each baseline. Defaults to 30.
+            skip_frames: Initial valid frames skipped before calibration. Defaults to 30.
+            vis_min: Minimum shoulder/hip visibility. Defaults to 0.5.
+            dead_x: Lateral lean deadzone. Defaults to 0.15.
+            full_x: Lateral lean saturation threshold. Defaults to 0.50.
+            dead_z: Depth lean deadzone. Defaults to 0.20.
+            full_z: Depth lean saturation threshold. Defaults to 0.50.
+            debounce: Consecutive frames required to start motion. Defaults to 3.
+            loss_reset_ms: Duration of body loss in ms that invalidates calibration.
+                Defaults to 1500.
+        """
         self.loss_reset_ms=loss_reset_ms
         super().__init__(calib_frames,skip_frames,vis_min,dead_x,full_x,dead_z,full_z,debounce)
 
@@ -501,7 +721,15 @@ class StableLeanEstimator(TorsoLeanEstimator):
 
     @staticmethod
     def image_depth(pose,aspect):
-        """Compute normalized shoulder-to-hip z slope from 2D pose landmarks."""
+        """Compute normalized shoulder-to-hip ``z`` slope from 2D pose landmarks.
+
+        Args:
+            pose: Sequence of 33 image-space pose landmarks.
+            aspect: Frame width-to-height ratio.
+
+        Returns:
+            float | None: Aspect-scaled depth slope, or ``None`` if invalid.
+        """
         a,b,c,d=(pose[i] for i in (11,12,23,24))
         if not all(math.isfinite(p.z) for p in (a,b,c,d)):return None
         vertical=(c.y+d.y-a.y-b.y)/2
@@ -510,7 +738,15 @@ class StableLeanEstimator(TorsoLeanEstimator):
 
     @staticmethod
     def relaxed(pose):
-        """Return True if both pose wrists are visible and lowered below mid-torso."""
+        """Check whether both pose wrists are visible and lowered below mid-torso.
+
+        Args:
+            pose: Sequence of 33 pose landmarks.
+
+        Returns:
+            bool: ``True`` if both wrists (15, 16) have visibility >= 0.55 and
+            sit at or below 55% of torso height below the shoulder line.
+        """
         a,b,c,d=(pose[i] for i in (11,12,23,24))
         sh=(a.y+b.y)/2
         height=(c.y+d.y)/2-sh
@@ -518,7 +754,17 @@ class StableLeanEstimator(TorsoLeanEstimator):
                    and pose[i].y>=sh+.55*height for i in (15,16))
 
     def update(self,pose,pose_world=None,aspect=4/3,timestamp_ms=None):
-        """Update lateral/depth lean with dual-cue corroboration and bounded idle drift."""
+        """Update lateral/depth lean with dual-cue corroboration and idle drift correction.
+
+        Args:
+            pose: Sequence of 33 normalized image-space pose landmarks, or ``None``.
+            pose_world: Optional sequence of 33 metric world-space pose landmarks.
+            aspect: Frame width-to-height ratio. Defaults to ``4/3``.
+            timestamp_ms: Optional monotonic frame timestamp in milliseconds.
+
+        Returns:
+            tuple[float, float, float]: Shaped ``(x, 0.0, z)`` direction vector.
+        """
         zero=(0.,0.,0.)
         m=self._lean(pose,pose_world,aspect)
         # Timestamp-less clients use a synthetic monotonically increasing clock.
@@ -620,6 +866,18 @@ class GuardedLeanEstimator(StableLeanEstimator):
     allowing a new lean. No inference from hand gesture state or test labels.
     """
     def __init__(self,*args,rearm_ms=250,start_confirm_ms=180,max_frame_gap_ms=250,**kwargs):
+        """Initialize guarded lean estimator with interlock timing parameters.
+
+        Args:
+            *args: Positional arguments forwarded to ``StableLeanEstimator``.
+            rearm_ms: Continuous neutral dwell time in ms required to re-arm.
+                Defaults to 250.
+            start_confirm_ms: Continuous onset confirmation duration in ms.
+                Defaults to 180.
+            max_frame_gap_ms: Maximum allowed timestamp gap before re-locking.
+                Defaults to 250.
+            **kwargs: Keyword arguments forwarded to ``StableLeanEstimator``.
+        """
         self.rearm_ms=rearm_ms
         self.start_confirm_ms=start_confirm_ms
         self.max_frame_gap_ms=max_frame_gap_ms
@@ -640,8 +898,17 @@ class GuardedLeanEstimator(StableLeanEstimator):
         self._intent_since=[None,None]
 
     def _confirm_intent(self,axis,value,now):
-        """Require continuous onset evidence in source time, not frame count.
+        """Require continuous onset evidence in source time before emitting motion.
+
         Stops (including guard closure) remain immediate.
+
+        Args:
+            axis: Axis index (0 for lateral, 1 for depth).
+            value: Proposed shaped motion value on ``axis``.
+            now: Current frame timestamp in milliseconds.
+
+        Returns:
+            float: ``value`` once sustained for ``start_confirm_ms``, else 0.0.
         """
         if abs(value)<=.01:
             self._intent_sign[axis]=0
@@ -655,7 +922,14 @@ class GuardedLeanEstimator(StableLeanEstimator):
 
     @staticmethod
     def arms_gate(pose):
-        """Return a block reason if pose wrists are missing, out of frame, or raised; else None."""
+        """Check that shoulders, hips, and wrists are finite, in-frame, and lowered.
+
+        Args:
+            pose: Sequence of 33 pose landmarks, or ``None``.
+
+        Returns:
+            str | None: Blocking reason string if unsafe, otherwise ``None``.
+        """
         if not pose or len(pose)!=33:return "body_lost"
         for i in (11,12,23,24,15,16):
             p=pose[i]
@@ -669,7 +943,15 @@ class GuardedLeanEstimator(StableLeanEstimator):
         return None
 
     def _lock(self,reason,progress=0.):
-        """Disarm locomotion, clear motion, record guard telemetry, and return zero direction."""
+        """Disarm locomotion, clear motion state, and record guard telemetry.
+
+        Args:
+            reason: Human-readable guard reason recorded in ``self.last``.
+            progress: Optional re-arm dwell fraction in ``[0.0, 1.0]``.
+
+        Returns:
+            tuple[float, float, float]: Always ``(0.0, 0.0, 0.0)``.
+        """
         self.locomotion_armed=False
         self.clear_motion()
         self.last.update(locomotion_armed=False,motion_guard_reason=reason,
@@ -677,7 +959,17 @@ class GuardedLeanEstimator(StableLeanEstimator):
         return (0.,0.,0.)
 
     def update(self,pose,pose_world=None,aspect=4/3,timestamp_ms=None):
-        """Update lean direction behind the arm/gap interlock and neutral dwell re-arm."""
+        """Update lean direction behind the arm, gap, and neutral-dwell interlock.
+
+        Args:
+            pose: Sequence of 33 normalized image-space pose landmarks, or ``None``.
+            pose_world: Optional sequence of 33 metric world-space pose landmarks.
+            aspect: Frame width-to-height ratio. Defaults to ``4/3``.
+            timestamp_ms: Optional monotonic frame timestamp in milliseconds.
+
+        Returns:
+            tuple[float, float, float]: Confirmed ``(x, 0.0, z)`` direction vector.
+        """
         prev=self.last_ts
         now=timestamp_ms if timestamp_ms is not None else (0 if prev is None else prev+33)
         proposed=super().update(pose,pose_world,aspect,now)
@@ -732,6 +1024,26 @@ class ResponsiveLeanEstimator(GuardedLeanEstimator):
                  dead_x=.15,full_x=.50,dead_z=.16,full_z=.50,
                  debounce=3,loss_reset_ms=1500,rearm_ms=220,
                  start_confirm_ms=180,max_frame_gap_ms=250):
+        """Initialize responsive cardinal lean estimator parameters.
+
+        Args:
+            calib_frames: Neutral frames required for each baseline. Defaults to 30.
+            skip_frames: Initial valid frames skipped before calibration. Defaults to 30.
+            vis_min: Minimum shoulder/hip visibility. Defaults to 0.5.
+            dead_x: Lateral lean deadzone. Defaults to 0.15.
+            full_x: Lateral lean saturation threshold. Defaults to 0.50.
+            dead_z: Forward depth lean deadzone. Defaults to 0.16.
+            full_z: Depth lean saturation threshold. Defaults to 0.50.
+            debounce: Legacy debounce parameter passed to superclass. Defaults to 3.
+            loss_reset_ms: Body-loss duration in ms that invalidates calibration.
+                Defaults to 1500.
+            rearm_ms: Per-axis neutral dwell duration in ms before arming.
+                Defaults to 220.
+            start_confirm_ms: Continuous onset confirmation duration in ms.
+                Defaults to 180.
+            max_frame_gap_ms: Maximum allowed timestamp gap before re-locking.
+                Defaults to 250.
+        """
         super().__init__(calib_frames=calib_frames,skip_frames=skip_frames,
                          vis_min=vis_min,dead_x=dead_x,full_x=full_x,
                          dead_z=dead_z,full_z=full_z,debounce=debounce,
@@ -757,7 +1069,18 @@ class ResponsiveLeanEstimator(GuardedLeanEstimator):
 
     @staticmethod
     def side_arms_gate(pose,aspect):
-        """Check wrist visibility and height in each side's own torso frame; return block reason or None."""
+        """Check wrist visibility and height in each side's own torso frame.
+
+        Avoids false blocks during a lateral lean by projecting each wrist onto
+        its ipsilateral shoulder-to-hip vector.
+
+        Args:
+            pose: Sequence of 33 pose landmarks, or ``None``.
+            aspect: Frame width-to-height ratio.
+
+        Returns:
+            str | None: Blocking reason string if unsafe, otherwise ``None``.
+        """
         if not pose or len(pose)!=33:return "body_lost"
         for sh,hip,el,wr in ((11,23,13,15),(12,24,14,16)):
             a,b,c,d=(pose[i] for i in (sh,hip,el,wr))
@@ -781,7 +1104,14 @@ class ResponsiveLeanEstimator(GuardedLeanEstimator):
         return None
 
     def _blocked(self,reason):
-        """Disarm both axes, clear quiet depth history, and lock locomotion with `reason`."""
+        """Disarm both axes, clear quiet depth history, and lock locomotion.
+
+        Args:
+            reason: Blocking reason recorded in ``self.last``.
+
+        Returns:
+            tuple[float, float, float]: Always ``(0.0, 0.0, 0.0)``.
+        """
         self._quiet_depth=[]
         self.quiet_since=None
         self._axis_ready=[False,False]
@@ -789,7 +1119,12 @@ class ResponsiveLeanEstimator(GuardedLeanEstimator):
         return self._lock(reason)
 
     def _announce(self,reason,depth_reason):
-        """Update `self.last` with current arming, guard, and depth-corroboration status."""
+        """Update ``self.last`` with current arming, guard, and depth-corroboration status.
+
+        Args:
+            reason: Overall locomotion guard status string.
+            depth_reason: Depth-corroboration status string.
+        """
         self.locomotion_armed=any(self._axis_ready)
         self.last.update(locomotion_armed=self.locomotion_armed,
                          motion_guard_reason=reason,
@@ -798,7 +1133,18 @@ class ResponsiveLeanEstimator(GuardedLeanEstimator):
                          depth_reason=depth_reason)
 
     def update(self,pose,pose_world=None,aspect=4/3,timestamp_ms=None):
-        """Compute cardinal torso-relative direction with independent per-axis neutral re-arm."""
+        """Compute cardinal torso-relative direction with independent per-axis re-arm.
+
+        Args:
+            pose: Sequence of 33 normalized image-space pose landmarks, or ``None``.
+            pose_world: Optional sequence of 33 metric world-space pose landmarks.
+            aspect: Frame width-to-height ratio. Defaults to ``4/3``.
+            timestamp_ms: Optional monotonic frame timestamp in milliseconds.
+
+        Returns:
+            tuple[float, float, float]: Cardinal ``(x, 0.0, 0.0)`` or
+            ``(0.0, 0.0, z)`` direction vector, or ``(0.0, 0.0, 0.0)``.
+        """
         zero=(0.,0.,0.)
         prev=self.last_ts
         now=timestamp_ms if timestamp_ms is not None else (0 if prev is None else prev+33)
@@ -948,6 +1294,18 @@ class GestureEngine:
     SIDES = ("right", "left")
 
     def __init__(self, move=None, hand_hold_ms=500, pose_hold_ms=200, detector_factory=GrabDetector):
+        """Initialize per-hand grab detectors, movement estimator, and hold timers.
+
+        Args:
+            move: Movement estimator instance. Defaults to a new
+                ``TorsoLeanEstimator``.
+            hand_hold_ms: Milliseconds to hold an active grab when a hand is
+                lost before forcing an automatic release. Defaults to 500.
+            pose_hold_ms: Milliseconds to retain last direction after body loss
+                in legacy displacement mode. Defaults to 200.
+            detector_factory: Zero-argument callable constructing a grab
+                detector per hand. Defaults to ``GrabDetector``.
+        """
         self.grab = {s: detector_factory() for s in self.SIDES}
         self.move = move or TorsoLeanEstimator()
         self.hand_hold_ms, self.pose_hold_ms = hand_hold_ms, pose_hold_ms
@@ -960,7 +1318,21 @@ class GestureEngine:
         self.debug = {}
 
     def update(self, result, aspect=4 / 3):
-        """Process one `TrackingResult` and return kwargs for `control_event()`."""
+        """Process one ``TrackingResult`` into ``control_event()`` keyword args.
+
+        Updates both hand grab detectors with lost-hand timeout handling,
+        computes body-lean movement direction, and populates ``self.debug`` with
+        diagnostic telemetry.
+
+        Args:
+            result: Per-frame ``TrackingResult`` (already swapped to anatomical
+                left/right if applicable).
+            aspect: Frame width-to-height ratio. Defaults to ``4/3``.
+
+        Returns:
+            dict: Keyword arguments matching ``contract.control_event`` (``action``,
+            ``direction``, ``hand``, ``confidence``, ``tracking_ok``, ``grabbing``).
+        """
         now = result.timestamp_ms
         pose = result.pose
         edges, ratios, reasons, evidence = {}, {}, {}, {}

@@ -4,7 +4,14 @@
  * Hold ambiguous or changing mappings rather than feed an inverted arm pose.
  */
 const visible=p=>p&&Number.isFinite(p.visibility)&&p.visibility>=.65;
-/** Infers whether raw MediaPipe left/right pose indices should be swapped from frontal shoulder/hip geometry. */
+/**
+ * Infers whether raw MediaPipe left/right pose indices should be swapped from frontal shoulder/hip geometry.
+ * @param message Incoming Member 5 `landmarks` message containing `pose` and optional `pose_world`.
+ * @param mirrored Whether the upstream camera feed is horizontally mirrored.
+ * @param width Frame width in pixels (defaults to `640`).
+ * @param height Frame height in pixels (defaults to `480`).
+ * @returns `true` to swap raw sides, `false` to retain them, or `null` when geometry is ambiguous or occluded.
+ */
 export function inferPoseSwap(message,mirrored,width=640,height=480){
   const p=message.pose;
   if(p?.length!==33||![11,12,0].every(i=>visible(p[i])))return null;
@@ -23,7 +30,15 @@ export function inferPoseSwap(message,mirrored,width=640,height=480){
 }
 /** Stateful vote-based calibrator that locks pose side mapping once a frontal pose is confirmed. */
 export class CoordinateCalibrator{
+  /**
+   * Creates a calibrator initialized with optional camera orientation settings.
+   * @param options Camera configuration `{ mirrored?, swapPoseSides?, width?, height? }`.
+   */
   constructor(options={}){this.configure(options);}
+  /**
+   * Resets calibration votes and confirmation state using the provided camera options.
+   * @param options Camera configuration `{ mirrored?, swapPoseSides?, width?, height? }`.
+   */
   configure(options={}){
     this.mirrored=options.mirrored??true;
     this.swap=options.swapPoseSides??this.mirrored;
@@ -31,6 +46,11 @@ export class CoordinateCalibrator{
     this.pending=null;this.votes=0;this.confirmed=false;this.mismatch=false;
     this.status='Waiting for frontal pose';
   }
+  /**
+   * Processes one landmarks message and returns whether its pose side mapping is safe to use.
+   * @param message Incoming Member 5 `landmarks` message.
+   * @returns Object `{ swap, usable }` indicating whether to swap indices and whether pose data should be applied.
+   */
   update(message){
     if(message.pose.length!==33){this.pending=null;this.votes=0;this.status='Body lost';return {swap:this.swap,usable:false};}
     const evidence=inferPoseSwap(message,this.mirrored,this.width,this.height);

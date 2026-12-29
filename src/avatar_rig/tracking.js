@@ -14,7 +14,12 @@ export const ARM_CHAINS = [
   {side:'Left', bones:['LeftUpperArm','LeftForeArm','LeftHand'], indices:[5,7,9]},
   {side:'Right',bones:['RightUpperArm','RightForeArm','RightHand'],indices:[6,8,10]}
 ];
-/** Validates a v1 tracking frame and throws if required metadata or keypoint bounds are invalid. */
+/**
+ * Validates a v1 tracking frame and throws if required metadata or keypoint bounds are invalid.
+ * @param f Candidate v1 tracking frame object.
+ * @returns The validated frame object.
+ * @throws {Error} When schema version, timestamp, image metadata, keypoints, or worldKeypoints are malformed.
+ */
 export function validateFrame(f) {
   if (!f || f.schemaVersion !== 1 || !Number.isFinite(f.timestamp) ||
       !Number.isFinite(f.image?.width) || f.image.width <= 0 ||
@@ -34,6 +39,11 @@ export function validateFrame(f) {
 /**
  * Computes a unit direction vector from keypoint `a` to `b`, preferring 3D world keypoints
  * and falling back to aspect-corrected image-plane coordinates.
+ * @param frame Validated v1 tracking frame.
+ * @param a Origin COCO keypoint index.
+ * @param b Target COCO keypoint index.
+ * @param minConfidence Minimum confidence threshold required for both endpoints (defaults to `0.5`).
+ * @returns Unit direction `[x, y, z]`, or `null` if either endpoint is below threshold or degenerate.
  */
 export function segmentDirection(frame, a, b, minConfidence=.5) {
   const A=frame.keypoints[a], B=frame.keypoints[b];
@@ -52,7 +62,12 @@ export function segmentDirection(frame, a, b, minConfidence=.5) {
   const length=Math.hypot(dx,dy);
   return length>1e-5 ? [dx/length,dy/length,0] : null;
 }
-/** Generates a synthetic v1 tracking frame for offline testing and safety guard demonstrations. */
+/**
+ * Generates a synthetic v1 tracking frame for offline testing and safety guard demonstrations.
+ * @param name Pose preset name (`"neutral"`, `"raise-left"`, `"raise-right"`, `"both"`, `"wave"`, `"collision-test"`, `"joint-test"`, or `"occluded"`).
+ * @param t Time parameter in seconds used to animate the `"wave"` preset.
+ * @returns Synthetic v1 tracking frame with 17 COCO keypoints.
+ */
 export function demoFrame(name='neutral', t=0){
   // Synthetic, physically plausible screen-plane points; not YOLO inference.
   const k=[

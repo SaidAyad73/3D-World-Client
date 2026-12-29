@@ -12,8 +12,23 @@ WRISTS={"left":16,"right":15}
 def stabilize_hands(result,aspect=4/3):
     """Reassign left/right hands when visible body wrists strongly indicate a swap.
 
-    Mutates `result` in place (image/world landmarks and score move together).
-    Returns the number of reassigned hands (0 if unchanged or ambiguous).
+    Compares each detected hand wrist against both anatomical pose wrists
+    (index 16 for left, 15 for right after the selfie swap). Only reassigns
+    when shoulders and both wrists are sufficiently visible, wrists are not
+    crossing ambiguously, and the proposed mapping is strictly one-to-one.
+    Mutates ``result`` in place so image landmarks, world landmarks, and
+    handedness score move together.
+
+    Args:
+        result: Per-frame ``TrackingResult`` containing ``pose``,
+            ``left_hand``/``right_hand``, optional ``*_hand_world``, and
+            ``*_score`` attributes.
+        aspect: Frame width-to-height ratio used for aspect-corrected 2D
+            distances. Defaults to ``4/3``.
+
+    Returns:
+        int: Number of hand sides reassigned (0 if unchanged, incomplete, or
+        ambiguous).
     """
     pose=result.pose
     if not pose or len(pose)!=33:return 0

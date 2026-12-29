@@ -38,7 +38,7 @@ PosePt = namedtuple("PosePt", "x y z visibility")
 
 
 def ensure_models():
-    """Download required MediaPipe task model files if they are missing locally."""
+    """Download required MediaPipe ``.task`` model files if absent locally."""
     for name, url in MODELS.items():
         if not os.path.exists(name):
             print("Downloading", name, "...")
@@ -47,18 +47,45 @@ def ensure_models():
 
 # ------------------------------------------------ multi-person helpers
 def shoulder_width(pose):
-    """Return normalized horizontal distance between left and right pose shoulders."""
+    """Compute normalized horizontal distance between pose shoulders.
+
+    Args:
+        pose: Sequence of pose landmarks containing indices 11 and 12.
+
+    Returns:
+        float: Absolute ``x`` difference between shoulders 11 and 12.
+    """
     return abs(pose[11].x - pose[12].x)
 
 
 def pick_primary(poses):
-    """Index of the closest person = the one with the widest shoulders."""
+    """Select the closest detected person based on widest shoulders.
+
+    Args:
+        poses: Non-empty sequence of pose landmark lists.
+
+    Returns:
+        int: Index of the pose with the largest ``shoulder_width``.
+    """
     return max(range(len(poses)), key=lambda i: shoulder_width(poses[i]))
 
 
 def hand_belongs(hand, pose, aspect, factor=0.9):
-    """True if the hand's wrist is near one of this person's pose wrists
-    (distance <= factor * shoulder width). Side-agnostic on purpose."""
+    """Check whether a detected hand wrist is near the primary person's wrists.
+
+    Side-agnostic by design so handedness flips do not discard valid hands.
+
+    Args:
+        hand: Sequence of hand landmarks with wrist at index 0.
+        pose: Sequence of pose landmarks with wrists at indices 15 and 16.
+        aspect: Frame width-to-height ratio for aspect-corrected distance.
+        factor: Maximum allowed distance as a multiple of shoulder width.
+            Defaults to 0.9.
+
+    Returns:
+        bool: ``True`` if the hand wrist is within ``factor * shoulder_width``
+        of either pose wrist (or if shoulder width is near zero).
+    """
     sw = shoulder_width(pose) * aspect
     if sw < 1e-6:
         return True
@@ -71,9 +98,33 @@ def hand_belongs(hand, pose, aspect, factor=0.9):
 
 
 class Tracker:
-    """Runs MediaPipe pose and hand landmarkers in parallel with One Euro smoothing."""
+    """Runs MediaPipe pose and hand landmarkers in parallel with smoothing.
+
+    Tracks only the closest person (widest shoulders) and filters hands to
+    those belonging to that person, with optional pose-guided crop rescue.
+    """
 
     def __init__(self, min_conf=0.5, mode="fast", hand_roi=False, adaptive_roi=False, **smooth_kwargs):
+        """Initialize MediaPipe landmarkers, thread pool, and landmark smoothers.
+
+        Downloads required task model files if missing.
+
+        Args:
+            min_conf: Minimum detection, presence, and tracking confidence for
+                MediaPipe landmarkers. Defaults to 0.5.
+            mode: Tracking mode; ``"fast"`` tracks 1 person / 2 hands,
+                ``"safe"`` tracks 2 people / 4 hands. Defaults to ``"fast"``.
+            hand_roi: Enable single-person pose-guided crop rescue for missed
+                hands. Defaults to False.
+            adaptive_roi: Enable adaptive scheduling for ROI rescue (also
+                enables ROI detector). Defaults to False.
+            **smooth_kwargs: Keyword arguments forwarded to each
+                ``LandmarkSmoother``.
+
+        Raises:
+            ValueError: If ``mode`` is not in ``MODES``, or if ``hand_roi`` or
+                ``adaptive_roi`` is requested outside ``"fast"`` mode.
+        """
         if mode not in MODES:
             raise ValueError(f"mode must be one of {list(MODES)}")
         num_poses, num_hands = MODES[mode]
@@ -115,7 +166,20 @@ class Tracker:
                         "right": LandmarkSmoother(21, **smooth_kwargs)}
 
     def process(self, frame_bgr, ts_ms):
-        """frame_bgr: MIRRORED (selfie) camera frame. ts_ms must increase."""
+        """Run pose and hand tracking on a single mirrored BGR frame.
+
+        Executes pose and hand video landmarkers concurrently, keeps only the
+        primary person and their hands, runs optional ROI crop rescue for a
+        missing hand, and applies One Euro smoothing to all detected landmarks.
+
+        Args:
+            frame_bgr: Mirrored (selfie-view) OpenCV BGR image array.
+            ts_ms: Strictly increasing frame timestamp in milliseconds.
+
+        Returns:
+            TrackingResult: Smoothed per-frame pose/hand landmarks, scores, and
+            ROI rescue counters.
+        """
         h, w = frame_bgr.shape[:2]
         aspect = w / h
         rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
@@ -189,7 +253,7 @@ class Tracker:
         return result
 
     def close(self):
-        """Shut down the worker thread pool and release MediaPipe landmarker resources."""
+        """Shut down the worker thread pool and close all MediaPipe landmarkers."""
         self._pool.shutdown(wait=True)
         self._pose.close()
         self._hands.close()

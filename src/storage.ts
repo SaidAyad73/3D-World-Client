@@ -6,7 +6,12 @@ import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
 import type { Scene } from "./types";
 /** In-memory scene manifest paired with its binary GLB asset buffers. */
 export type Bundle = { scene: Scene; files: Record<string, Uint8Array> };
-/** Check transforms, physics and binary asset boundaries before creating bodies. */
+/**
+ * Validates scene metadata, transforms, physics payloads, and binary GLB asset headers before simulation.
+ * @param bundle Scene manifest and binary GLB asset map to validate.
+ * @returns The validated bundle reference.
+ * @throws {Error} When the manifest is incomplete, IDs collide, transforms/sizes/physics are invalid, or any GLB asset is missing or malformed.
+ */
 export function validate(bundle: Bundle) {
   const { scene, files } = bundle;
   const vector = (a: number[], n = 3) =>
@@ -59,7 +64,10 @@ export function validate(bundle: Bundle) {
   }
   return bundle;
 }
-/** Packages a scene manifest and its GLB files into `scene.zip` and triggers a browser download. */
+/**
+ * Packages a scene manifest and its GLB files into `scene.zip` and triggers a browser download.
+ * @param bundle Validated scene bundle whose manifest and GLB assets are archived.
+ */
 export function pack({ scene, files }: Bundle) {
   const data = zipSync(
     { ...files, "manifest.json": strToU8(JSON.stringify(scene)) },
@@ -73,7 +81,12 @@ export function pack({ scene, files }: Bundle) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-/** Unzips a scene archive, upgrades legacy v1 manifests in memory, and validates the resulting bundle. */
+/**
+ * Unzips a scene archive, upgrades legacy v1 manifests in memory, and validates the resulting bundle.
+ * @param file User-selected `.zip` archive file.
+ * @returns Validated scene bundle containing the parsed manifest and extracted `.glb` buffers.
+ * @throws {Error} When duplicate ZIP entries exist, `manifest.json` is missing, or validation fails.
+ */
 export async function unpack(file: File) {
   const seen = new Set<string>();
   const files = unzipSync(new Uint8Array(await file.arrayBuffer()), {

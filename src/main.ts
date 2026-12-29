@@ -78,7 +78,10 @@ const objectMaterials = new Map<string, string>();
 
 const status = (text: string) => (el("progress").textContent = text);
 
-/** Updates the tracking monitor overlay, calibration guide, and SVG pose/hand skeleton. */
+/**
+ * Updates the tracking monitor overlay, calibration guide, and SVG pose/hand skeleton.
+ * @param m Latest tracking monitor snapshot reported by the avatar controller.
+ */
 function renderMonitor(m: TrackingMonitorSnapshot) {
   const box = el("trackMonitor");
   const label = el("trackMonitorLabel");
@@ -162,7 +165,11 @@ window.setInterval(() => {
   if (m.connected) el("trackStatus").textContent = m.label;
 }, 100);
 
-/** Reads backend connection settings from Vite env vars and constructs a `Service` instance. */
+/**
+ * Reads backend connection settings from Vite env vars and constructs a `Service` instance.
+ * @returns Configured backend REST client.
+ * @throws {Error} When `VITE_SERVER_URL`, `VITE_SESSION_TOKEN`, or a positive `VITE_REQUEST_TIMEOUT` is missing.
+ */
 function ensureService(): Service {
   const url = String(import.meta.env.VITE_SERVER_URL ?? "").trim();
   const token = String(import.meta.env.VITE_SESSION_TOKEN ?? "").trim();
@@ -175,6 +182,10 @@ function ensureService(): Service {
 }
 
 const STAGE_ORDER = ["decode", "geometry", "segmentation", "objects", "assembly"] as const;
+/**
+ * Initializes and displays the build progress tracker UI and starts the elapsed-time counter.
+ * @param initialStage Initial pipeline stage name shown before the first poll response.
+ */
 function startBuildTracker(initialStage: string) {
   buildStartAt = performance.now();
   el("buildTracker").hidden = false;
@@ -187,6 +198,10 @@ function startBuildTracker(initialStage: string) {
   updateBuildTracker({ phase: "queued", stage: initialStage });
 }
 
+/**
+ * Updates the build progress bar, stage checklist, and status message from a server progress snapshot.
+ * @param u Progress update emitted during upload, server construction, or scene download.
+ */
 function updateBuildTracker(u: ProgressUpdate) {
   el("buildPhase").textContent = u.phase === "queued" ? "QUEUED ON SERVER" : u.phase === "downloading" ? "DOWNLOADING SCENE" : "CONSTRUCTING";
   const raw = u.stage;
@@ -216,7 +231,10 @@ function stopBuildTracker() {
   el("buildTracker").hidden = true;
 }
 
-/** Runs an async UI action with mutual exclusion, panel locking, and error reporting. */
+/**
+ * Runs an async UI action with mutual exclusion, panel locking, and error reporting.
+ * @param fn Asynchronous callback to execute while UI action panels are set inert.
+ */
 async function run(fn: () => Promise<void>) {
   if (busy) return;
   busy = true;
@@ -244,6 +262,10 @@ function clearMaskCaches() {
   editStates.clear();
 }
 
+/**
+ * Switches the visible UI workspace mode between play, mask review, and physics editing.
+ * @param mode Target view mode (`"play"`, `"review"`, or `"physics"`).
+ */
 function setMode(mode: "play" | "review" | "physics") {
   const isReview = mode === "review";
   for (const id of ["game", "cross", "hint", "keys", "save", "physicsBtn"]) el(id).hidden = isReview;
@@ -253,7 +275,13 @@ function setMode(mode: "play" | "review" | "physics") {
   el("home").hidden = mode !== "play";
 }
 
-/** Validates and mounts a scene bundle in the playable viewport, replacing any active session. */
+/**
+ * Validates and mounts a scene bundle in the playable viewport, replacing any active session.
+ * @param next Scene manifest and GLB asset map to launch.
+ * @param title Display title shown in the viewport header.
+ * @param keepSidebar When `true`, preserves the currently open sidebar panel instead of switching to `"play"`.
+ * @throws {Error} When bundle validation fails or scene initialization errors occur.
+ */
 async function show(next: Bundle, title: string, keepSidebar = false) {
   validate(next);
   cleanup?.();
@@ -335,7 +363,12 @@ input("media").onchange = () => {
   el("choice").textContent = count ? `${count} file${count === 1 ? "" : "s"} selected` : "Choose photos or a video";
 };
 
-/** Fetches and caches a server-side PNG artifact as an `ImageBitmap`. */
+/**
+ * Fetches and caches a server-side PNG artifact as an `ImageBitmap`.
+ * @param ref Artifact reference formatted as `<jobId>/<artifactName>`.
+ * @returns Decoded `ImageBitmap` cached by artifact reference.
+ * @throws {Error} When the artifact request or bitmap decoding fails.
+ */
 async function getBitmap(ref: string): Promise<ImageBitmap> {
   const cached = bitmapCache.get(ref);
   if (cached) return cached;
@@ -345,7 +378,15 @@ async function getBitmap(ref: string): Promise<ImageBitmap> {
   return bmp;
 }
 
-/** Renders and caches a binary mask artifact tinted with the given RGBA overlay color. */
+/**
+ * Renders and caches a binary mask artifact tinted with the given RGBA overlay color.
+ * @param maskRef Artifact reference for the source binary mask PNG.
+ * @param r Red channel value (`0`–`255`).
+ * @param g Green channel value (`0`–`255`).
+ * @param b Blue channel value (`0`–`255`).
+ * @param alpha Opacity applied to foreground mask pixels (`0`–`255`).
+ * @returns Offscreen canvas containing the tinted mask overlay.
+ */
 async function getTintedMask(maskRef: string, r: number, g: number, b: number, alpha: number): Promise<HTMLCanvasElement> {
   const key = `${maskRef}:${r},${g},${b},${alpha}`;
   const hit = tintCache.get(key);
@@ -589,7 +630,11 @@ el("build").onclick = () =>
     status(`Ready for review: ${candidates.length} candidate object${candidates.length === 1 ? "" : "s"} detected.`);
   });
 
-/** Converts a pointer event in viewport coordinates to integer image pixel coordinates. */
+/**
+ * Converts a pointer event in viewport coordinates to integer image pixel coordinates.
+ * @param event Pointer event originating from the mask review canvas.
+ * @returns Image-space pixel coordinates `[x, y]` accounting for object-fit letterboxing.
+ */
 function position(event: PointerEvent): [number, number] {
   const r = canvas.getBoundingClientRect();
   const scale = Math.min(r.width / canvas.width, r.height / canvas.height);

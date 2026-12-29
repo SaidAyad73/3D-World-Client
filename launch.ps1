@@ -3,9 +3,10 @@
     Launches the Vite client dev server and the local human tracking HTTP control service.
 
 .DESCRIPTION
-    Optionally updates client/.env with server connection settings, stops any existing listeners on
-    the local service ports, starts human_tracking/server.py and the Vite dev server, and tears both
-    down when either exits or the script is interrupted.
+    Optionally writes VITE_SERVER_URL and VITE_SESSION_TOKEN into client/.env, removes stale
+    override files/environment variables, stops any existing listeners on the local service ports
+    (tracking port, 8765, and 5173), starts human_tracking/server.py and the Vite dev server, and
+    terminates both child process trees when either exits or the script is interrupted.
 
 .PARAMETER TrackingHost
     Host for the local human tracking HTTP server (optional; defaults to TRACKING_HOST env var or server.py default).
@@ -51,11 +52,23 @@ Remove-Item Env:VITE_SESSION_TOKEN -ErrorAction SilentlyContinue
 
 $processes = New-Object System.Collections.Generic.List[System.Diagnostics.Process]
 
+<#
+.SYNOPSIS
+    Forcefully terminates a process and all of its child processes.
+.PARAMETER ProcessId
+    OS process ID to terminate along with its descendants.
+#>
 function Stop-ProcessTree {
     param([int]$ProcessId)
     & taskkill /PID $ProcessId /T /F 2>$null | Out-Null
 }
 
+<#
+.SYNOPSIS
+    Stops any existing processes listening on the specified local TCP ports.
+.PARAMETER Ports
+    Array of local TCP port numbers whose owning listener processes should be terminated.
+#>
 function Stop-PortListeners {
     param([int[]]$Ports)
     $listeners = Get-NetTCPConnection -LocalPort $Ports -State Listen -ErrorAction SilentlyContinue
@@ -69,6 +82,10 @@ function Stop-PortListeners {
     }
 }
 
+<#
+.SYNOPSIS
+    Stops all background processes recorded in the script-scoped `$processes` list.
+#>
 function Stop-LaunchedProcesses {
     foreach ($proc in $processes) {
         if ($null -ne $proc -and -not $proc.HasExited) {
